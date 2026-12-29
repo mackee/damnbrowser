@@ -1,0 +1,192 @@
+import * as fc from "fast-check";
+import { expect, test, vi } from "vitest";
+import { isCustomElementName } from "../src/dom.js";
+import { openPage, tick } from "./page.js";
+
+const token = fc.constantFrom("a", "b", "c", "d-e", "ü");
+
+test("classList keeps an ordered set of tokens, also after core-js patched it", async () => {
+  const operation = fc.oneof(
+    fc.record({ op: fc.constantFrom("add" as const, "remove" as const), tokens: fc.array(token, { maxLength: 3 }) }),
+    fc.record({ op: fc.constant("toggle" as const), tokens: fc.tuple(token) }),
+    fc.record({ op: fc.constantFrom("className" as const, "attribute" as const), tokens: fc.array(token, { maxLength: 4 }) }),
+  );
+  await fc.assert(fc.property(fc.array(operation), fc.boolean(), (operations, patched) => {
+    const { document } = openPage();
+    const element = document.createElement("div");
+    if (patched) {
+      const proto = Object.getPrototypeOf(element.classList);
+      Object.defineProperty(proto, Symbol.iterator, { value: Array.prototype.values, configurable: true });
+    }
+    let model = new Set<string>();
+    for (const { op, tokens } of operations) {
+      if (op === "add") { element.classList.add(...tokens); for (const t of tokens) model.add(t); }
+      if (op === "remove") { element.classList.remove(...tokens); for (const t of tokens) model.delete(t); }
+      if (op === "toggle") { element.classList.toggle(tokens[0]!); if (!model.delete(tokens[0]!)) model.add(tokens[0]!); }
+      if (op === "className") { element.className = tokens.join(" "); model = new Set(tokens); }
+      if (op === "attribute") { element.setAttribute("class", tokens.join("  ")); model = new Set(tokens); }
+      const want = [...model];
+      expect([...element.classList]).toEqual(want);
+      expect(element.className).toBe(want.join(" "));
+      expect(element.classList).toHaveLength(want.length);
+      expect(want.map((_, i) => element.classList.item(i))).toEqual(want);
+      expect(element.classList.item(want.length)).toBeNull();
+      if (want.length > 0) expect(element.outerHTML).toBe(`<div class="${want.join(" ")}"></div>`);
+    }
+  }));
+}, 20_000);
+
+test("a select shows the first option with the assigned value", async () => {
+  const values = fc.array(fc.constantFrom<string[]>("a", "b", "c", "1"), { minLength: 1, maxLength: 5 });
+  await fc.assert(fc.property(values, fc.constantFrom("a", "b", "c", 1), (options, value) => {
+    const { document } = openPage(`<select>${options.map((o) => `<option value="${o}">x</option>`).join("")}</select>`);
+    const select = document.querySelector("select")!;
+    select.value = value as string;
+    const selected = [...document.querySelectorAll("option")].map((o) => o.selected);
+    expect(selected.indexOf(true)).toBe(options.indexOf(String(value)));
+    expect(selected.filter(Boolean).length).toBe(options.includes(String(value)) ? 1 : 0);
+  }));
+});
+
+test("select and option values without attributes", () => {
+  const { document } = openPage("<select><option> one </option><option value=2>two</option></select><select></select>");
+  const [select, empty] = [...document.querySelectorAll("select")];
+  expect([select!.value, empty!.value]).toEqual([" one ".trim(), ""]);
+  select!.value = "2";
+  expect(select!.value).toBe("2");
+  document.querySelector("option")!.value = "1";
+  expect(document.querySelector("option")!.getAttribute("value")).toBe("1");
+});
+
+test("innerText can be assigned", () => {
+  const { document } = openPage("<p></p>");
+  document.querySelector("p")!.innerText = "<b>";
+  expect(document.querySelector("p")!.outerHTML).toBe("<p>&lt;b&gt;</p>");
+});
+
+test("insertAdjacent* accept any case", () => {
+  const { document } = openPage("<p>x</p>");
+  const p = document.querySelector("p")!;
+  p.insertAdjacentHTML("beforeBegin" as InsertPosition, "<i></i>");
+  p.insertAdjacentText("AFTERBEGIN" as InsertPosition, "t");
+  expect(p.insertAdjacentElement("afterEnd" as InsertPosition, document.createElement("b"))!.localName).toBe("b");
+  expect(document.body.innerHTML).toBe("<i></i><p>tx</p><b></b>");
+});
+
+test("an observed element counts as visible, once", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const { win, document } = openPage("<p></p><i></i>");
+  const callback = vi.fn();
+  const observer = new win.IntersectionObserver(callback);
+  const [p, i] = [document.querySelector("p")!, document.querySelector("i")!];
+  observer.observe(p);
+  observer.observe(p);
+  observer.observe(i);
+  observer.unobserve(i);
+  expect(callback).not.toHaveBeenCalled();
+  await tick();
+  expect(callback).toHaveBeenCalledOnce();
+  const [[entry], self] = callback.mock.calls[0]!;
+  expect(entry).toMatchObject({ target: p, isIntersecting: true, intersectionRatio: 1 });
+  expect(self).toBe(observer);
+  observer.observe(i);
+  observer.disconnect();
+  new win.IntersectionObserver(() => { throw new Error("boom"); }).observe(p);
+  await tick();
+  expect(callback).toHaveBeenCalledOnce();
+  expect(error).toHaveBeenCalledOnce();
+  expect(observer.takeRecords()).toEqual([]);
+  error.mockRestore();
+});
+
+test("geometry is zero and layout methods exist", async () => {
+  const { win, document } = openPage("<p></p>");
+  const p = document.querySelector("p")!;
+  const zero = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  expect(p.getBoundingClientRect()).toMatchObject(zero);
+  expect(p.getBoundingClientRect().toJSON()).toEqual(zero);
+  expect(new win.DOMRect()).toMatchObject(zero);
+  expect(p.getClientRects()).toHaveLength(0);
+  p.scrollIntoView();
+  p.scrollTo();
+  p.focus();
+  p.blur();
+  const animation = p.animate(null);
+  await animation.finished;
+  animation.play();
+  animation.pause();
+  animation.cancel();
+  animation.addEventListener("finish", () => {});
+  const resize = new win.ResizeObserver(() => {});
+  resize.observe(p);
+  resize.unobserve(p);
+  resize.disconnect();
+});
+
+test("custom element names", async () => {
+  const letter = fc.constantFrom(..."abz09._-é𠀀(");
+  await fc.assert(fc.property(fc.string({ unit: letter }), fc.string({ unit: letter }), (a, b) => {
+    expect(isCustomElementName(`x${a}-${b}`)).toBe(true);
+    expect(isCustomElementName(`x${a}${b}`)).toBe(`${a}${b}`.includes("-"));
+  }));
+  const bad = fc.constantFrom(..."\0\t\n\f\r />ABZ");
+  await fc.assert(fc.property(fc.string({ unit: letter }), bad, fc.string({ unit: letter }), (a, c, b) => {
+    expect(isCustomElementName(`x-${a}${c}${b}`)).toBe(false);
+  }));
+  for (const name of ["", "-", "-a", "1-a", "A-b", "é-a", "annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format", "font-face-name", "missing-glyph"]) {
+    expect([name, isCustomElementName(name)]).toEqual([name, false]);
+  }
+  for (const name of ["annotation-xml-custom", "x-font-face", "font-face-other"]) expect(isCustomElementName(name)).toBe(true);
+});
+
+test("customElements.define refuses what browsers refuse", () => {
+  const { win, document } = openPage("<x-a></x-a>");
+  class A extends win.HTMLElement { connectedCallback() { this.textContent = "up"; } }
+  const define = (name: string, constructor: unknown) => () => win.customElements.define(name, constructor as CustomElementConstructor);
+  expect(define("x-a", {})).toThrow(TypeError);
+  expect(define("a", A)).toThrow(expect.objectContaining({ name: "SyntaxError" }));
+  define("x-a", A)();
+  expect(document.querySelector("x-a")!.textContent).toBe("up");
+  expect(define("x-a", class extends win.HTMLElement {})).toThrow(expect.objectContaining({ name: "NotSupportedError" }));
+  expect(define("x-b", A)).toThrow(expect.objectContaining({ name: "NotSupportedError" }));
+});
+
+test("only cancelable events can be canceled", () => {
+  const { win } = openPage();
+  for (const cancelable of [true, false]) {
+    const event = new win.Event("x", { cancelable });
+    expect([event.defaultPrevented, event.currentTarget]).toEqual([false, null]);
+    event.preventDefault();
+    expect(event.defaultPrevented).toBe(cancelable);
+  }
+});
+
+test("getElementsByName compares the exact name", () => {
+  const { document } = openPage(`<p name="a"></p><p name='a"'></p><p name="ab"></p><p id="a"></p>`);
+  expect(document.getElementsByName("a")).toHaveLength(1);
+  expect(document.getElementsByName('a"')[0]).toBe(document.querySelectorAll("p")[1]);
+});
+
+test("a long class list survives core-js", () => {
+  const { document } = openPage();
+  const element = document.createElement("div");
+  Object.defineProperty(Object.getPrototypeOf(element.classList), Symbol.iterator, { value: Array.prototype.values, configurable: true });
+  const names = Array.from({ length: 100 }, (_, i) => `c${i}`).join(" ");
+  element.className = names;
+  expect(element.className).toBe(names);
+});
+
+test("innerText reads the text", () => {
+  const { document } = openPage("<p>a<b>b</b></p>");
+  expect(document.querySelector("p")!.innerText).toBe("ab");
+});
+
+test("methods that linkedom has are kept", () => {
+  const { win, document } = openPage("<button></button>");
+  const button = document.querySelector("button")!;
+  const focus = vi.fn();
+  button.addEventListener("focus", focus);
+  button.focus();
+  expect(win.Element.prototype.getClientRects.call(button)).toEqual([]);
+  expect(focus.mock.calls.length).toBeLessThanOrEqual(1);
+});

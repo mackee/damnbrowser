@@ -1,0 +1,37 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: v2.66.1
+      - run: task test
+      - name: Check that the bundle is up to date
+        run: git diff --exit-code js/page.bundle.js
+      - run: task lint
+      - run: task audit
+
+  wpt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: v2.66.1
+      - uses: actions/cache@v6
+        with:
+          path: testdata/wpt/suite
+          key: wpt-${{ hashFiles('testdata/wpt/fetch.sh') }}
+      - run: task wpt

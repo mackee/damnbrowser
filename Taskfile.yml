@@ -1,0 +1,86 @@
+version: "3"
+
+vars:
+  GREMLINS: github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.2
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+tasks:
+  default:
+    cmd: task --list
+    silent: true
+
+  deps:
+    desc: Install the npm packages
+    dir: js
+    sources: [package.json, package-lock.json, .npmrc]
+    generates: [node_modules/.package-lock.json]
+    cmd: npm ci --ignore-scripts
+
+  build:
+    desc: Type-check the page environment and bundle it for damnbrowser.go
+    deps: [deps]
+    dir: js
+    sources: [src/**/*.ts, test/**/*.ts, "*.config.ts", tsconfig.json, package.json, package-lock.json]
+    generates: [page.bundle.js]
+    cmd: npm run build
+
+  test:
+    desc: Run all tests but Web Platform Tests
+    deps: [build]
+    cmds:
+      - npm --prefix js test
+      - go vet ./...
+      - go test -race -short ./...
+      - task: vet-spacompare
+
+  vet-spacompare:
+    internal: true
+    dir: cmd/spacompare
+    cmd: go vet ./...
+
+  lint:
+    desc: Check the GitHub Actions workflows
+    cmd: actionlint
+
+  audit:
+    desc: Look for known vulnerabilities, also in the bundled libraries
+    deps: [deps]
+    cmds:
+      - npm --prefix js audit --omit=dev
+      - go run {{.GOVULNCHECK}} ./...
+
+  wpt:fetch:
+    desc: Download Web Platform Tests
+    sources: [testdata/wpt/fetch.sh]
+    generates: [testdata/wpt/suite/resources/testharness.js]
+    cmd: testdata/wpt/fetch.sh
+
+  wpt:
+    desc: Compare Web Platform Tests with testdata/wpt/expectations.json
+    deps: [build, "wpt:fetch"]
+    cmd: go test -count=1 -run TestWPT -v .
+
+  wpt:update:
+    desc: Record the current results of Web Platform Tests
+    deps: [build, "wpt:fetch"]
+    env:
+      WPT_UPDATE: "1"
+    cmd: go test -count=1 -run TestWPT -v .
+
+  mutation:
+    desc: Change the code in small ways and check that a test notices
+    cmds:
+      - task: mutation:js
+      - task: mutation:go
+
+  mutation:js:
+    desc: Mutation testing of js/src
+    deps: [deps]
+    cmd: npm --prefix js run mutation
+
+  mutation:go:
+    desc: Mutation testing of the Go package
+    env:
+      # gremlins cannot pass -short; this keeps Web Platform Tests out.
+      WPT_FILTER: none
+    cmd: go run {{.GREMLINS}} unleash --workers 4 .

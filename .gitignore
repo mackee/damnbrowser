@@ -1,0 +1,7 @@
+node_modules/
+out/
+testdata/wpt/suite/
+js/reports/
+js/.stryker-tmp/
+testdata/rapid/
+.task/
