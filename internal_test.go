@@ -45,6 +45,31 @@ func addressIn(t *rapid.T, prefix netip.Prefix) netip.Addr {
 	return addr
 }
 
+func TestModuleLimit(t *testing.T) {
+	defer func(n int) { maxModules = n }(maxModules)
+	maxModules = 900
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			w.Write([]byte("//" + strings.Repeat("x", 300)))
+		}
+	}))
+	defer srv.Close()
+	p, err := (&Browser{AllowPrivateNetwork: true}).Open(t.Context(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	// A module is kept once, however it is named, and the third one is too much.
+	for _, tt := range []struct {
+		path string
+		ok   bool
+	}{{"/a.js", true}, {"/a.js", true}, {"/b.js", true}, {"/c.js", false}} {
+		if _, err := p.moduleSource(srv.URL + tt.path); (err == nil) != tt.ok {
+			t.Errorf("%s: got error %v", tt.path, err)
+		}
+	}
+}
+
 func TestBodyLimit(t *testing.T) {
 	defer func(n int64) { maxBody = n }(maxBody)
 	maxBody = 100
@@ -69,6 +94,7 @@ func TestNonPublicAddresses(t *testing.T) {
 		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
 		"192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
 		"::1/128", "::/128", "fc00::/7", "fe80::/10", "ff00::/8", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16",
+		"168.63.129.16/32", "::/96", "100::/64", "fec0::/10", "4000::/3", "2001::/23", "2001:db8::/32", "3fff::/20",
 	} {
 		t.Run(s, func(t *testing.T) {
 			prefix := netip.MustParsePrefix(s)
@@ -95,6 +121,7 @@ func TestPublicAddresses(t *testing.T) {
 		"1.0.0.0", "9.255.255.255", "11.0.0.0", "100.63.255.255", "100.128.0.0", "126.255.255.255", "128.0.0.0",
 		"169.253.255.255", "169.255.0.0", "172.15.255.255", "172.32.0.0", "192.0.1.0", "192.167.255.255", "192.169.0.0",
 		"198.17.255.255", "198.20.0.0", "223.255.255.255", "2001:4860:4860::8888", "2003::1", "::ffff:8.8.8.8",
+		"168.63.129.15", "168.63.129.17", "2001:200::", "2001:db7::1", "2001:db9::1", "3ffe::1",
 	} {
 		if !isPublic(ip) {
 			t.Errorf("%s is not public", ip)

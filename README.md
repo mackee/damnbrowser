@@ -45,7 +45,7 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 
 - Pages cannot connect to loopback, link-local or private addresses unless you set `AllowPrivateNetwork`.
 - Always pass a context with a deadline. `WaitIdle` has a time limit, but a script in an endless loop runs until the context ends.
-- Each page has an interpreter of its own, limited to 1 GiB of memory. A page or script may be up to 64 MiB.
+- Each page has an interpreter of its own, limited to 1 GiB of memory. A page or script may be up to 64 MiB, and all modules of a page together up to 256 MiB.
 - The same-origin policy is not enforced. A page can read any public URL that your process can reach.
 
 ## How much of a page it reproduces

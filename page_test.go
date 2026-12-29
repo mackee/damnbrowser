@@ -218,3 +218,10 @@ func TestWaitIdleWaitsForRequests(t *testing.T) {
 		t.Errorf("an idle page took %v with 400ms of quiet", took)
 	}
 }
+
+func TestEmptyPage(t *testing.T) {
+	p := open(t, &damnbrowser.Browser{}, handle(t, func(http.ResponseWriter, *http.Request) {}))
+	if got, want := eval(t, p, "document.documentElement.outerHTML"), "<html><head></head><body></body></html>"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

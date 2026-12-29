@@ -10,6 +10,7 @@
 package damnbrowser
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -39,6 +40,9 @@ const defaultUserAgent = "Mozilla/5.0 (compatible; damnbrowser)"
 
 // maxBody limits the size of a page or script in bytes.
 var maxBody int64 = 64 << 20
+
+// maxModules limits the total size of the module sources a page keeps in bytes.
+var maxModules = 256 << 20
 
 // Browser holds the settings for the pages it opens. Each page gets an
 // interpreter of its own. The zero value is ready to use and safe for
@@ -159,6 +163,9 @@ func isPublic(ip string) bool {
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() {
 		return false
 	}
+	if addr.Is6() && !globalIPv6.Contains(addr) {
+		return false
+	}
 	for _, p := range nonPublic {
 		if p.Contains(addr) {
 			return false
@@ -167,15 +174,20 @@ func isPublic(ip string) bool {
 	return true
 }
 
+// globalIPv6 is the only IPv6 range in which global addresses are assigned.
+var globalIPv6 = netip.MustParsePrefix("2000::/3")
+
 var nonPublic = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"), // benchmarking
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"), // NAT64 can embed a private IPv4 address
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("2002::/16"), // 6to4, likewise
+	netip.MustParsePrefix("168.63.129.16/32"), // the platform service of Azure
+	netip.MustParsePrefix("2001::/23"),        // special purposes; Teredo can embed a private IPv4 address
+	netip.MustParsePrefix("2001:db8::/32"),    // documentation
+	netip.MustParsePrefix("2002::/16"),        // 6to4, like Teredo
+	netip.MustParsePrefix("3fff::/20"),        // documentation
 }
 
 // Page is a loaded page. It is not safe for concurrent use.
@@ -187,8 +199,10 @@ type Page struct {
 	// base is the URL that import() in classic scripts is resolved against.
 	base    string
 	modules map[string]string
-	js      *spidermonkey.JS
-	web     *web.Web
+	// moduleBytes is the size of modules.
+	moduleBytes int
+	js          *spidermonkey.JS
+	web         *web.Web
 }
 
 // Close releases the interpreter and the page's connections.
@@ -238,11 +252,8 @@ func (p *Page) document(u string) (source, finalURL string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	rd, err := charset.NewReader(strings.NewReader(string(body)), res.Header.Get("Content-Type"))
-	if err != nil {
-		return "", "", err
-	}
-	doc, err := html.Parse(rd)
+	enc, _, _ := charset.DetermineEncoding(body, res.Header.Get("Content-Type"))
+	doc, err := html.Parse(enc.NewDecoder().Reader(bytes.NewReader(body)))
 	if err != nil {
 		return "", "", err
 	}
@@ -364,6 +375,9 @@ func (p *Page) moduleSource(u string) (string, error) {
 	}
 	if p.modules == nil {
 		p.modules = map[string]string{}
+	}
+	if p.moduleBytes += len(u) + len(source); p.moduleBytes > maxModules {
+		return "", fmt.Errorf("get %s: the modules of the page exceed %d bytes", u, maxModules)
 	}
 	p.modules[u] = source
 	return source, nil
