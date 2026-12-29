@@ -225,3 +225,37 @@ func TestEmptyPage(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestResponse(t *testing.T) {
+	url := handle(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			w.Header().Set("X-Hop", "first")
+			http.Redirect(w, r, "/limited", http.StatusFound)
+		case "/limited":
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, "<p>limited</p><script src=/script.js></script>")
+		case "/script.js":
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	for _, tt := range []struct {
+		path, retry string
+		status      int
+	}{{"/", "", 200}, {"/limited", "60", 429}, {"/redirect", "60", 429}} {
+		p := open(t, &damnbrowser.Browser{}, url+tt.path)
+		if got := p.StatusCode(); got != tt.status {
+			t.Errorf("%s: status is %d, want %d", tt.path, got, tt.status)
+		}
+		if got := p.Header().Get("Retry-After"); got != tt.retry {
+			t.Errorf("%s: Retry-After is %q, want %q", tt.path, got, tt.retry)
+		}
+		if got := p.Header().Get("X-Hop"); got != "" {
+			t.Errorf("%s: has the header of the redirect", tt.path)
+		}
+	}
+	if got := eval(t, open(t, &damnbrowser.Browser{}, url+"/limited"), "document.querySelector('p').textContent"); got != "limited" {
+		t.Errorf("the error page shows %q", got)
+	}
+}

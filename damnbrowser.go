@@ -66,7 +66,8 @@ type script struct {
 }
 
 // Render opens url, waits for it with the default WaitIdle limits and returns
-// the resulting HTML.
+// the resulting HTML. It does so for error pages too; use Open and
+// Page.StatusCode to tell them apart.
 func (b *Browser) Render(ctx context.Context, url string) (string, error) {
 	p, err := b.Open(ctx, url)
 	if err != nil {
@@ -196,6 +197,8 @@ type Page struct {
 	log    *slog.Logger
 	agent  string
 	client *http.Client
+	status int
+	header http.Header
 	// base is the URL that import() in classic scripts is resolved against.
 	base    string
 	modules map[string]string
@@ -217,6 +220,14 @@ func (p *Page) Close() {
 		p.client.CloseIdleConnections()
 	}
 }
+
+// StatusCode returns the HTTP status of the page. Open succeeds whatever the
+// status is, as in a browser.
+func (p *Page) StatusCode() int { return p.status }
+
+// Header returns the header of the HTTP response that the page came with, after
+// redirects.
+func (p *Page) Header() http.Header { return p.header }
 
 // HTML returns the current document serialized as HTML.
 func (p *Page) HTML() (string, error) { return p.eval("__browser.html()") }
@@ -252,6 +263,7 @@ func (p *Page) document(u string) (source, finalURL string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	p.status, p.header = res.StatusCode, res.Header
 	enc, _, _ := charset.DetermineEncoding(body, res.Header.Get("Content-Type"))
 	doc, err := html.Parse(enc.NewDecoder().Reader(bytes.NewReader(body)))
 	if err != nil {

@@ -31,6 +31,14 @@ if err := p.WaitIdle(0, 0); err != nil {
 title, err := p.Eval("document.title")
 ```
 
+Error pages open like any other page. Check the status if you need to tell them apart, for example to slow down when a site asks for it:
+
+```go
+if p.StatusCode() == http.StatusTooManyRequests {
+	return fmt.Errorf("rate limited, retry after %s", p.Header().Get("Retry-After"))
+}
+```
+
 To turn the page into Markdown, pass the HTML to a library such as [go-readability](https://github.com/mackee/go-readability).
 
 ## Limitations
