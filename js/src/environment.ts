@@ -4,6 +4,7 @@ import { clearTimeout, setTimeout, URL } from "./intrinsics.js";
 import { parseHTML } from "linkedom";
 import { CookieJar } from "./cookies.js";
 import { installDOM } from "./dom.js";
+import { installLinks } from "./links.js";
 import { Listeners } from "./listeners.js";
 import { installNavigation } from "./navigation.js";
 import { installNetwork } from "./network.js";
@@ -11,6 +12,7 @@ import { Activity, define, type Host, type Page, type Win } from "./page.js";
 import { report } from "./report.js";
 import { Scripts, type ScriptInfo } from "./scripts.js";
 import { createStorage, StorageInterface } from "./storage.js";
+import { installTiming } from "./timing.js";
 
 const DOM_GLOBALS = [
   "Node", "Element", "HTMLElement", "SVGElement", "Text", "Comment", "Document", "DocumentFragment",
@@ -53,6 +55,8 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   installNavigation(page, url);
   installNetwork(page);
   installDOM(page);
+  installLinks(page);
+  const happens = installTiming(win);
   installWindow(win, userAgent);
   installDocument(win, document);
   const scripts = new Scripts(page);
@@ -67,11 +71,16 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
         define(document, "readyState", value);
         report(() => document.dispatchEvent(new win.Event("readystatechange")));
       };
+      happens("domInteractive");
       state("interactive");
+      happens("domContentLoadedEventStart");
       report(() => document.dispatchEvent(new win.Event("DOMContentLoaded", { bubbles: true })));
       win.dispatchEvent(new win.Event("DOMContentLoaded"));
+      happens("domContentLoadedEventEnd", "domComplete");
       state("complete");
+      happens("loadEventStart");
       win.dispatchEvent(new win.Event("load"));
+      happens("loadEventEnd");
     },
   };
 }

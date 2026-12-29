@@ -190,3 +190,35 @@ test("methods that linkedom has are kept", () => {
   expect(win.Element.prototype.getClientRects.call(button)).toEqual([]);
   expect(focus.mock.calls.length).toBeLessThanOrEqual(1);
 });
+
+test("style properties have a priority", () => {
+  const { document } = openPage('<p style="color: red !important; margin: 0"></p>');
+  const { style } = document.querySelector("p")!;
+  const read = (name: string) => [style.getPropertyValue(name), style.getPropertyPriority(name)];
+  expect(read("color")).toEqual(["red", "important"]);
+  expect(read("margin")).toEqual(["0", ""]);
+  expect(read("width")).toEqual(["", ""]);
+  style.setProperty("width", " 1px ", "important");
+  expect(read("width")).toEqual(["1px", "important"]);
+  style.setProperty("width", "2px", "IMPORTANT");
+  expect(read("width")).toEqual(["2px", "important"]);
+  style.setProperty("width", "3px", "urgent");
+  expect(read("width")).toEqual(["2px", "important"]);
+  style.setProperty("width", "4px");
+  expect(read("width")).toEqual(["4px", ""]);
+  expect(style.removeProperty("color")).toBe("red");
+  expect(style.removeProperty("color")).toBe("");
+  style.setProperty("margin", "");
+  expect(style.cssText).toBe("width:4px");
+  style.setProperty("width", null);
+  expect(style.length).toBe(0);
+});
+
+test("IntersectionObserver reports after pending promise callbacks", async () => {
+  const { win, document } = openPage();
+  const log: string[] = [];
+  new win.IntersectionObserver(() => log.push("observer")).observe(document.body);
+  void Promise.resolve().then(() => {}).then(() => log.push("promise"));
+  await tick(5);
+  expect(log).toEqual(["promise", "observer"]);
+});

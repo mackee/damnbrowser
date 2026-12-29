@@ -1,5 +1,5 @@
 // Corrections to linkedom, and the parts of Element that need layout.
-import { DOMException, queueMicrotask } from "./intrinsics.js";
+import { DOMException, setTimeout } from "./intrinsics.js";
 import { report } from "./report.js";
 import { define, ownerOf, type Page, type Win } from "./page.js";
 
@@ -11,6 +11,7 @@ export function installDOM({ win, document }: Page): void {
   installInsertAdjacent(win);
   installSetters(document);
   installTokenList(document);
+  installStylePriority(document);
   installEventDefaults(win);
   installCustomElementChecks(win);
   define(document, "getElementsByName", (name: string) =>
@@ -54,7 +55,8 @@ function installObservers(win: Win): void {
     observe(target: Element) {
       if (this.#targets.has(target)) return;
       this.#targets.add(target);
-      queueMicrotask(() => {
+      // Browsers report in a task of its own, after pending promise callbacks.
+      setTimeout(() => {
         if (!this.#targets.has(target)) return;
         const entry = {
           target, isIntersecting: true, intersectionRatio: 1, time: performance.now(),
@@ -121,6 +123,31 @@ function installSetters(document: Document): void {
     (element) => element.textContent!,
     (element, text) => { element.textContent = text; },
   );
+}
+
+const PRIORITY = /\s*!\s*important\s*$/i;
+
+/** linkedom keeps "!important" as a part of the value. */
+function installStylePriority(document: Document): void {
+  const proto = Object.getPrototypeOf(document.createElement("div").style) as CSSStyleDeclaration;
+  const { getPropertyValue, setProperty, removeProperty } = proto;
+  define(proto, "getPropertyValue", function (this: CSSStyleDeclaration, name: string) {
+    return getPropertyValue.call(this, name).replace(PRIORITY, "");
+  });
+  define(proto, "getPropertyPriority", function (this: CSSStyleDeclaration, name: string) {
+    return PRIORITY.test(getPropertyValue.call(this, name)) ? "important" : "";
+  });
+  define(proto, "setProperty", function (this: CSSStyleDeclaration, name: string, value: string | null, priority?: string | null) {
+    const text = String(value ?? "").trim();
+    if (text === "") removeProperty.call(this, name);
+    else if (!priority) setProperty.call(this, name, text);
+    else if (/^important$/i.test(priority)) setProperty.call(this, name, `${text} !important`);
+  });
+  define(proto, "removeProperty", function (this: CSSStyleDeclaration, name: string) {
+    const old = this.getPropertyValue(name);
+    removeProperty.call(this, name);
+    return old;
+  });
 }
 
 const INDEXES = 64;

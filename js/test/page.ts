@@ -7,10 +7,10 @@ import type { Host, Win } from "../src/page.js";
 const pristine = new Map<object, PropertyDescriptorMap>();
 {
   const { document } = parseHTML("<html><head></head><body></body></html>");
-  const samples = [document, document.createDocumentFragment(), document.createTextNode(""), document.createElement("div").classList,
-    ...["div", "select", "option", "script", "link", "template", "input"].map((tag) => document.createElement(tag))];
+  const samples = [document, document.createDocumentFragment(), document.createTextNode(""), document.createElement("div").classList, document.createElement("div").style,
+    ...["div", "select", "option", "script", "link", "template", "input", "a"].map((tag) => document.createElement(tag))];
   for (const sample of samples) {
-    for (let o = Object.getPrototypeOf(sample); o && o !== Object.prototype && o !== Set.prototype; o = Object.getPrototypeOf(o)) {
+    for (let o = Object.getPrototypeOf(sample); o && o !== Object.prototype && o !== Set.prototype && o !== Map.prototype; o = Object.getPrototypeOf(o)) {
       pristine.set(o, Object.getOwnPropertyDescriptors(o));
     }
   }
@@ -26,7 +26,9 @@ function restoreClasses() {
 export function openPage(html = "", options: Partial<Host> & { url?: string; fetch?: typeof fetch } = {}) {
   const { url = "https://example.com/dir/page?q=1", fetch = () => Promise.reject(new TypeError("offline")), ...host } = options;
   restoreClasses();
-  const win = { fetch } as unknown as Win;
+  const { timeOrigin } = performance;
+  const timers = { timeOrigin, now: () => performance.now(), measure: performance.measure.bind(performance) };
+  const win = { fetch, performance: timers } as unknown as Win;
   const env = createEnvironment(
     win,
     { fetchText: () => "", importModule: async () => undefined, ...host },
