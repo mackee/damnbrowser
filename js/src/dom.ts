@@ -76,7 +76,7 @@ function installGeometry(win: Win): void {
   const proto = win.Element.prototype;
   define(proto, "getBoundingClientRect", rect);
   const animation = () => ({ finished: Promise.resolve(), cancel() {}, play() {}, pause() {}, addEventListener() {} });
-  const missing = { getClientRects: () => [], scrollIntoView() {}, scrollTo() {}, focus() {}, blur() {}, animate: animation };
+  const missing = { getClientRects: () => [], scrollIntoView() {}, scrollTo() {}, animate: animation };
   for (const [name, value] of Object.entries(missing)) if (!(name in proto)) define(proto, name, value);
 }
 
@@ -104,20 +104,6 @@ function installSetters(document: Document): void {
       set(this: T, value: unknown) { set(this, String(value)); },
     });
   };
-  accessor<HTMLOptionElement>(
-    "option", "value",
-    (option) => option.getAttribute("value") ?? option.textContent!.trim(),
-    (option, value) => option.setAttribute("value", value),
-  );
-  accessor<HTMLSelectElement>(
-    "select", "value",
-    (select) => (select.querySelector<HTMLOptionElement>("option[selected]") ?? select.querySelector("option"))?.value ?? "",
-    (select, value) => {
-      const options = [...select.querySelectorAll("option")];
-      const chosen = options.find((option) => option.value === value);
-      for (const option of options) option.toggleAttribute("selected", option === chosen);
-    },
-  );
   accessor<HTMLElement>(
     "div", "innerText",
     (element) => element.textContent!,

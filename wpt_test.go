@@ -46,12 +46,17 @@ const (
 var wptDirs = []string{
 	"dom", "webstorage", "xhr", "domparsing", "custom-elements", "html/dom",
 	"html/webappapis/timers", "html/webappapis/animation-frames", "html/webappapis/microtask-queuing",
-	"html/browsers/history", "html/semantics/scripting-1/the-script-element",
+	"html/browsers/history", "html/semantics/scripting-1/the-script-element", "html/semantics/forms",
+	"html/interaction/focus", "uievents",
 }
 
 // wptNeedsMore matches files that need several browsing contexts, a WebDriver,
 // WPT's own Python server, or rendering to compare.
 var wptNeedsMore = regexp.MustCompile(`testdriver|<iframe|createElement\(['"]iframe|window\.open|\.py\b|\.sub\.|\{\{|rel=['"]?(mis)?match|get-host-info`)
+
+// wptBulk matches files that try every attribute with every kind of value. They
+// have some 60,000 subtests, which would drown the others.
+var wptBulk = regexp.MustCompile(`^html/dom/reflection-`)
 
 // wptFlaky lists files whose results depend on the speed of the machine.
 var wptFlaky = map[string]bool{
@@ -201,7 +206,7 @@ func wptFiles(t *testing.T) []string {
 			if script {
 				rel = strings.TrimSuffix(rel, ".js") + ".html"
 			}
-			if !wptFlaky[rel] {
+			if !wptFlaky[rel] && !wptBulk.MatchString(rel) {
 				files = append(files, rel)
 			}
 			return nil

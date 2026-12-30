@@ -31,6 +31,20 @@ if err := p.WaitIdle(0, 0); err != nil {
 title, err := p.Eval("document.title")
 ```
 
+You can also operate the page:
+
+```go
+if err := p.Fill("input[name=q]", "milk"); err != nil {
+	return err
+}
+if err := p.Press("input[name=q]", "Enter"); err != nil {
+	return err
+}
+found, err := p.WaitFor(`document.querySelector(".result")`, 0)
+```
+
+`Click`, `Fill`, `Press` and `Select` take a CSS selector and act on the first match. They wait up to 15 seconds for an element that is there and enabled, and fire the events that a user would cause. They do not wait for what the page does in response, so follow them with `WaitIdle` or `WaitFor`.
+
 Error pages open like any other page. Check the status if you need to tell them apart, for example to slow down when a site asks for it:
 
 ```go
@@ -43,8 +57,9 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 
 ## Limitations
 
-- There is no layout. Elements have no size, and everything counts as visible. Pages that measure elements before they show content may come out incomplete.
-- Leaving the page, for example by assigning `location.href`, changes the URL but does not load the new document.
+- There is no layout. Elements have no size, and everything counts as visible. Pages that measure elements before they show content may come out incomplete, and actions also reach hidden elements.
+- Leaving the page, for example through a link or by assigning `location.href`, changes the URL but does not load the new document. Forms are only sent if the page does so itself: a plain POST form is not. The `Logger` receives a message in both cases.
+- `confirm()` and `prompt()` return as if the user had dismissed them. Files cannot be chosen, and there is no drag and drop.
 - Iframes are not loaded, and cookies are not sent with requests.
 - `import()` in a classic script resolves relative paths against the page, not against the script.
 - A module that calls `import()` while it is still being evaluated cannot load a module that imports it back.
@@ -79,6 +94,7 @@ $ go run . -out out https://docsify.js.org/
 ## Layout of the repository
 
 - `damnbrowser.go` fetches pages, runs their scripts in order, resolves modules, decides when a page is idle, and blocks private addresses.
+- `actions.go` clicks, types and selects. What that does to the page is in `js/src`.
 - `js/src` is the page environment in TypeScript. It adds what [linkedom](https://github.com/WebReflection/linkedom), the DOM, lacks (location, history, XMLHttpRequest, observers and more) and corrects some of its behavior. `js/page.bundle.js` is the bundle that the package embeds.
 - `cmd/spacompare` is the comparison with Chrome, in a module of its own.
 
@@ -95,7 +111,7 @@ $ task audit     # known vulnerabilities, also in the bundled libraries
 $ task mutation  # mutation testing; takes several minutes
 ```
 
-- **Web Platform Tests** are the tests that browser vendors share. The suite runs the parts about the DOM, events, history, scripts, XMLHttpRequest and storage at a fixed commit, without the files that need iframes, WebDriver or the WPT server. About 31% of the subtests pass. `testdata/wpt/expectations.json` lists them, and the run fails when one stops passing or a new one passes. `task wpt:update` records the current results.
+- **Web Platform Tests** are the tests that browser vendors share. The suite runs the parts about the DOM, events, forms, focus, history, scripts, XMLHttpRequest and storage at a fixed commit, without the files that need iframes, WebDriver or the WPT server. About 38% of the subtests pass. `testdata/wpt/expectations.json` lists them, and the run fails when one stops passing or a new one passes. `task wpt:update` records the current results.
 - **Property-based tests** use fast-check and rapid.
 - **Mutation testing** uses Stryker, which fails below 90%, and gremlins.
 

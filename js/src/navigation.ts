@@ -12,12 +12,18 @@ export function installNavigation({ win, document, baseURL }: Page, href: string
     if (new URL(oldURL).hash === new URL(session.href).hash) return;
     win.dispatchEvent(Object.assign(new win.Event("hashchange"), { oldURL, newURL: session.href }));
   };
+  const popState = () => void win.dispatchEvent(Object.assign(new win.Event("popstate"), { state: session.state }));
   const navigate = (to: string, replace = false) => {
     const from = session.href;
     if (from === to) return;
     if (replace) session.replace(null, to);
     else session.push(null, to);
-    if (isFragmentNavigation(from, to)) queueMicrotask(() => hashChange(from));
+    if (isFragmentNavigation(from, to)) {
+      queueMicrotask(() => {
+        popState();
+        hashChange(from);
+      });
+    } else console.warn(`${to} was not loaded: leaving the page is not supported`);
   };
 
   const resolve = (url: string | URL) => {
@@ -48,7 +54,7 @@ export function installNavigation({ win, document, baseURL }: Page, href: string
     const from = session.href;
     if (!delta || !session.traverse(delta)) return;
     setTimeout(() => {
-      win.dispatchEvent(Object.assign(new win.Event("popstate"), { state: session.state }));
+      popState();
       hashChange(from);
     }, 0);
   };

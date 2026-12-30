@@ -1,9 +1,10 @@
 /** Runs page code. What it throws is logged and does not stop the caller. */
-export function report<T>(fn: () => T): T | undefined {
+export function report<T>(fn: () => T, thrown?: (error: unknown) => void): T | undefined {
   try {
     return fn();
   } catch (error) {
     console.error("page error:", describe(error));
+    thrown?.(error);
     return undefined;
   }
 }

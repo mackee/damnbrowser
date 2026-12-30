@@ -8,7 +8,8 @@ const pristine = new Map<object, PropertyDescriptorMap>();
 {
   const { document } = parseHTML("<html><head></head><body></body></html>");
   const samples = [document, document.createDocumentFragment(), document.createTextNode(""), document.createElement("div").classList, document.createElement("div").style,
-    ...["div", "select", "option", "script", "link", "template", "input", "a"].map((tag) => document.createElement(tag))];
+    ...["div", "select", "option", "script", "link", "template", "input", "a", "textarea", "button",
+      "form", "label", "fieldset", "details", "optgroup", "output"].map((tag) => document.createElement(tag))];
   for (const sample of samples) {
     for (let o = Object.getPrototypeOf(sample); o && o !== Object.prototype && o !== Set.prototype && o !== Map.prototype; o = Object.getPrototypeOf(o)) {
       pristine.set(o, Object.getOwnPropertyDescriptors(o));

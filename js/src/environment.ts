@@ -2,35 +2,38 @@
 // Layout does not exist here, so geometry is zero and everything is "visible".
 import { clearTimeout, setTimeout, URL } from "./intrinsics.js";
 import { parseHTML } from "linkedom";
+import { type Actions, createActions } from "./actions.js";
+import { createActivation, installClick } from "./activation.js";
+import { ELEMENT_CLASSES } from "./classes.js";
+import { type Forms, installControls } from "./controls.js";
 import { CookieJar } from "./cookies.js";
 import { installDOM } from "./dom.js";
+import { installEventClasses, installEvents } from "./events.js";
+import { Focus } from "./focus.js";
 import { installLinks } from "./links.js";
-import { Listeners } from "./listeners.js";
 import { installNavigation } from "./navigation.js";
 import { installNetwork } from "./network.js";
 import { Activity, define, type Host, type Page, type Win } from "./page.js";
 import { report } from "./report.js";
 import { Scripts, type ScriptInfo } from "./scripts.js";
+import { installSelectors } from "./selectors.js";
 import { createStorage, StorageInterface } from "./storage.js";
 import { installTiming } from "./timing.js";
 
 const DOM_GLOBALS = [
   "Node", "Element", "HTMLElement", "SVGElement", "Text", "Comment", "Document", "DocumentFragment",
-  "ShadowRoot", "NodeList", "NodeFilter", "MutationObserver", "Event", "CustomEvent", "InputEvent",
+  "ShadowRoot", "NodeList", "NodeFilter", "MutationObserver", "Event",
   "DOMParser", "XMLSerializer", "customElements", "Range", "Attr", "CharacterData", "DocumentType",
-  "HTMLAnchorElement", "HTMLButtonElement", "HTMLCanvasElement", "HTMLDivElement", "HTMLFormElement",
+  "HTMLAnchorElement", "HTMLButtonElement", "HTMLCanvasElement", "HTMLDivElement",
   "HTMLIFrameElement", "HTMLImageElement", "HTMLInputElement", "HTMLLinkElement", "HTMLMediaElement",
   "HTMLOptionElement", "HTMLScriptElement", "HTMLSelectElement", "HTMLSlotElement", "HTMLStyleElement",
   "HTMLTemplateElement", "HTMLTextAreaElement", "HTMLVideoElement", "HTMLUnknownElement",
-];
-
-const EVENT_CLASSES = [
-  "UIEvent", "MouseEvent", "KeyboardEvent", "FocusEvent", "PointerEvent", "TouchEvent",
-  "PopStateEvent", "HashChangeEvent", "ErrorEvent", "MessageEvent", "StorageEvent",
+  ...Object.values(ELEMENT_CLASSES),
 ];
 
 export interface Environment {
   readonly scripts: ScriptInfo[];
+  readonly actions: Actions;
   /** Requests in flight. */
   pending(): number;
   html(): string;
@@ -51,11 +54,17 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
     return base && URL.canParse(base, win.location.href) ? new URL(base, win.location.href).href : win.location.href;
   };
   const page: Page = { win, document, host, activity: new Activity(), userAgent, baseURL };
-  installEventTarget(win);
+  let forms: Forms;
+  let focus: Focus;
+  installEvents(page, createActivation(page, { forms: () => forms, focus: () => focus }));
   installNavigation(page, url);
   installNetwork(page);
   installDOM(page);
   installLinks(page);
+  forms = installControls(page);
+  focus = new Focus(page);
+  installSelectors(page, focus);
+  installClick(page);
   const happens = installTiming(win);
   installWindow(win, userAgent);
   installDocument(win, document);
@@ -63,6 +72,7 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
 
   return {
     scripts: scripts.list(),
+    actions: createActions(page, focus, forms),
     pending: () => page.activity.pending,
     html: () => document.documentElement.outerHTML,
     runScript: (index, code, src) => scripts.runParsed(index, code, src),
@@ -75,7 +85,6 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
       state("interactive");
       happens("domContentLoadedEventStart");
       report(() => document.dispatchEvent(new win.Event("DOMContentLoaded", { bubbles: true })));
-      win.dispatchEvent(new win.Event("DOMContentLoaded"));
       happens("domContentLoadedEventEnd", "domComplete");
       state("complete");
       happens("loadEventStart");
@@ -95,24 +104,7 @@ function installClasses(win: Win, linkedom: Record<string, unknown>): void {
     }
     define(win, name, value ?? class {});
   }
-  for (const name of EVENT_CLASSES) {
-    define(win, name, class extends win.Event {
-      constructor(type: string, init: EventInit = {}) {
-        super(type, init);
-        Object.assign(this, init);
-      }
-    });
-  }
-}
-
-function installEventTarget(win: Win): void {
-  const listeners = new Listeners();
-  define(win, "addEventListener", listeners.add.bind(listeners));
-  define(win, "removeEventListener", listeners.remove.bind(listeners));
-  define(win, "dispatchEvent", (event: Event) => {
-    listeners.emit(win, event);
-    return !event.defaultPrevented;
-  });
+  installEventClasses(win);
 }
 
 function installWindow(win: Win, userAgent: string): void {
@@ -136,6 +128,9 @@ function installWindow(win: Win, userAgent: string): void {
   for (const name of ["scrollTo", "scrollBy", "scroll", "focus", "blur", "alert", "print", "open", "close", "postMessage"]) {
     define(win, name, () => null);
   }
+  // Nobody is there to answer, so dialogs count as dismissed.
+  define(win, "confirm", () => false);
+  define(win, "prompt", () => null);
   define(win, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16));
   define(win, "cancelAnimationFrame", (id: number) => clearTimeout(id));
   define(win, "requestIdleCallback", (callback: IdleRequestCallback) =>
@@ -163,6 +158,7 @@ function installDocument(win: Win, document: Document): void {
     set: (line: string) => cookies.set(String(line)),
   });
   Object.defineProperty(document, "defaultView", { value: win, configurable: true });
+  Object.defineProperty(document, "scrollingElement", { get: () => document.documentElement, configurable: true });
   const properties = { readyState: "loading", hidden: false, visibilityState: "visible", hasFocus: () => true, execCommand: () => false };
   for (const [name, value] of Object.entries(properties)) define(document, name, value);
 }
