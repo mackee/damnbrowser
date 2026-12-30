@@ -1,7 +1,8 @@
 import { parseHTML } from "linkedom";
 import { vi } from "vitest";
 import { type Carried, createEnvironment } from "../src/environment.js";
-import type { Host, Win } from "../src/page.js";
+import type { Host, Local, Win } from "../src/page.js";
+import { decode, encode, Items } from "../src/storage.js";
 
 // In production every page has an interpreter of its own. Here all pages share
 // linkedom's classes, so each page starts by undoing the previous one's changes.
@@ -24,6 +25,23 @@ function restoreClasses() {
   }
 }
 
+/** Does what storage.go does. */
+export function localStore(): Local {
+  const items = new Items();
+  return (operation, key, value) => {
+    const name = typeof key === "string" ? decode(key) : "";
+    const found = operation === "get" ? items.get(name) : operation === "key" ? items.key(key as number) : undefined;
+    switch (operation) {
+      case "set": return items.set(name, decode(value!));
+      case "remove": return items.delete(name);
+      case "clear": return items.clear();
+      case "size": return items.size;
+      case "keys": return JSON.stringify(items.keys().map(encode));
+      default: return found === undefined ? null : encode(found);
+    }
+  };
+}
+
 /** A page on an object of its own, so tests do not share globals. */
 export function openPage(html = "", options: Partial<Host> & { url?: string; fetch?: typeof fetch; carried?: Carried } = {}) {
   const { url = "https://example.com/dir/page?q=1", fetch = () => Promise.reject(new TypeError("offline")), carried, ...host } = options;
@@ -34,7 +52,7 @@ export function openPage(html = "", options: Partial<Host> & { url?: string; fet
   const navigate = vi.fn<Host["navigate"]>();
   const env = createEnvironment(
     win,
-    { fetchText: () => "", importModule: async () => undefined, navigate, cookies: () => "", setCookie() {}, ...host },
+    { fetchText: () => "", importModule: async () => undefined, navigate, cookies: () => "", setCookie() {}, local: localStore(), ...host },
     `<!DOCTYPE html><html><head></head><body>${html}</body></html>`,
     url,
     "test-agent",

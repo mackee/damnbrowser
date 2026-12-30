@@ -24,6 +24,7 @@ const host: Host = {
   navigate: (request: Navigation) => navigate(JSON.stringify(request)),
   cookies: take("cookies"),
   setCookie: take("setCookie"),
+  local: take("local"),
 };
 
 /** Returns the page's scripts as JSON. */

@@ -57,6 +57,9 @@ type Browser struct {
 	// Jar keeps the cookies of all pages. If it is nil, each page starts without
 	// cookies and has its own.
 	Jar *CookieJar
+	// LocalStorage keeps the localStorage of all pages. If it is nil, each page
+	// starts with none and has its own.
+	LocalStorage *LocalStorage
 }
 
 type script struct {
@@ -94,7 +97,10 @@ func (b *Browser) Open(ctx context.Context, url string) (*Page, error) {
 }
 
 func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
-	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, storage: map[string]json.RawMessage{}, cookies: b.Jar}
+	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, session: map[string]json.RawMessage{}, cookies: b.Jar, local: b.LocalStorage}
+	if p.local == nil {
+		p.local = NewLocalStorage()
+	}
 	if p.cookies == nil {
 		p.cookies = NewCookieJar()
 	}
@@ -178,8 +184,9 @@ type Page struct {
 	agent   string
 	client  *http.Client
 	cookies *CookieJar
-	// storage holds localStorage and sessionStorage by origin.
-	storage map[string]json.RawMessage
+	local   *LocalStorage
+	// session holds sessionStorage by origin.
+	session map[string]json.RawMessage
 	visits  []*visit
 	// current is the index of the visit that doc belongs to.
 	current int
@@ -373,6 +380,7 @@ func (d *document) moduleSource(u string) (string, error) {
 func (d *document) boot(source string, carried []byte) error {
 	global := d.js.Global()
 	undefined := spidermonkey.Undefined()
+	origin := storageKey(d.url)
 	for name, fn := range map[string]func(args []spidermonkey.Value) (spidermonkey.Value, error){
 		"script": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			code, err := d.script(args[0].String())
@@ -387,6 +395,9 @@ func (d *document) boot(source string, carried []byte) error {
 		"setCookie": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			d.page.cookies.storeFromScript(d.location(args[1].String()), args[0].String())
 			return undefined, nil
+		},
+		"local": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			return d.page.local.call(origin, args)
 		},
 		"send": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			return undefined, d.send(args)

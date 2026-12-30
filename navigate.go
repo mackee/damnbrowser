@@ -206,21 +206,21 @@ func (p *Page) leave() {
 		visit
 		// After tells how many entries of later documents there are.
 		After   int             `json:"after"`
-		Storage json.RawMessage `json:"storage"`
+		Session json.RawMessage `json:"session"`
 	}
 	raw, err := p.doc.eval("__browser.leave()")
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &left)
 	}
 	if err != nil || left.Index < 0 || left.Index >= len(left.Entries) {
-		p.log.Warn("the page's storage and history were lost", "error", err)
+		p.log.Warn("the page's sessionStorage and history were lost", "error", err)
 		return
 	}
 	*p.visits[p.current] = left.visit
 	if left.After == 0 {
 		p.visits = p.visits[:p.current+1]
 	}
-	p.storage[origin(p.doc.url)] = left.Storage
+	p.session[storageKey(p.doc.url)] = left.Session
 }
 
 // enter adds a visit after the current entry, or in place of it.
@@ -306,9 +306,9 @@ func (d *document) start(source, referrer string) error {
 		visit
 		Before   int             `json:"before"`
 		After    int             `json:"after"`
-		Storage  json.RawMessage `json:"storage,omitempty"`
+		Session  json.RawMessage `json:"session,omitempty"`
 		Referrer string          `json:"referrer"`
-	}{visit: *p.visits[p.current], Storage: p.storage[origin(d.url)], Referrer: referrer}
+	}{visit: *p.visits[p.current], Session: p.session[storageKey(d.url)], Referrer: referrer}
 	for i, v := range p.visits {
 		switch {
 		case i < p.current:

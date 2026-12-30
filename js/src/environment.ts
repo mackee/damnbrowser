@@ -17,7 +17,7 @@ import { report } from "./report.js";
 import { Scripts, type ScriptInfo } from "./scripts.js";
 import { installSelectors } from "./selectors.js";
 import type { Visit } from "./session.js";
-import { createStorage, type Items, itemsOf, StorageInterface } from "./storage.js";
+import { createStorage, type Entries, Items, SharedItems, StorageInterface } from "./storage.js";
 import { installTiming } from "./timing.js";
 
 const DOM_GLOBALS = [
@@ -46,8 +46,8 @@ export interface Environment {
 
 /** What a document gets from those before it. */
 export interface Carried extends Partial<Visit> {
-  /** The items of localStorage and sessionStorage. */
-  readonly storage?: readonly [local: Items, session: Items];
+  /** The items of sessionStorage. */
+  readonly session?: Entries;
   readonly referrer?: string;
 }
 
@@ -76,9 +76,9 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   installClick(page);
   const happens = installTiming(win);
   installWindow(win, userAgent);
-  const storages = (carried.storage ?? [[], []]).map(createStorage) as [Storage, Storage];
-  define(win, "localStorage", storages[0]);
-  define(win, "sessionStorage", storages[1]);
+  const session = new Items(carried.session);
+  define(win, "localStorage", createStorage(new SharedItems(host.local)));
+  define(win, "sessionStorage", createStorage(session));
   installDocument(page);
   const scripts = new Scripts(page);
 
@@ -108,7 +108,7 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
       for (const type of ["beforeunload", "pagehide", "unload"]) report(() => win.dispatchEvent(new win.Event(type)));
       const { entries, ...place } = visit();
       const states = entries.map(({ state, href }) => ({ state: asJSON(state), href }));
-      return JSON.stringify({ ...place, entries: states, storage: storages.map(itemsOf) });
+      return JSON.stringify({ ...place, entries: states, session: session.entries() });
     },
   };
 }

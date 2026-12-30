@@ -11,7 +11,20 @@ export interface Host {
   /** The value of document.cookie at a URL of the document. */
   cookies(href: string): string;
   setCookie(line: string, href: string): void;
+  local: Local;
 }
+
+/**
+ * localStorage, which other pages can use at the same time. Keys and values are
+ * encoded; see storage.ts. The operations are
+ * - get: the value of a key or null
+ * - set: false if there is no room
+ * - remove, clear
+ * - size: the number of keys
+ * - key: the key at an index or null
+ * - keys: all keys as JSON
+ */
+export type Local = (operation: "get" | "set" | "remove" | "clear" | "size" | "key" | "keys", key?: string | number, value?: string) => unknown;
 
 /** A way out of the document. */
 export interface Navigation {

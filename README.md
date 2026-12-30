@@ -62,14 +62,15 @@ if err := p.Goto("https://example.com/orders"); err != nil {
 }
 ```
 
-Each `Open` starts without cookies, unless you give the `Browser` a jar. All its pages then share their cookies, so you log in once and can open several pages at the same time:
+Each `Open` starts without cookies and with an empty `localStorage`, unless you give the `Browser` a place for them. All its pages then share them, so you log in once and can open several pages at the same time:
 
 ```go
 jar := damnbrowser.NewCookieJar()
-b := &damnbrowser.Browser{Jar: jar}
+storage := damnbrowser.NewLocalStorage()
+b := &damnbrowser.Browser{Jar: jar, LocalStorage: storage}
 ```
 
-`json.Marshal(jar)` saves the cookies for the next run, and `json.Unmarshal(data, jar)` loads them. The data includes session cookies, so whoever has it is logged in as you: protect it like a password. The jar also works with an `http.Client`. It holds cookies only, so a site that keeps its login in `localStorage` needs a new login for each `Open`.
+`json.Marshal(jar)` saves the cookies for the next run, and `json.Unmarshal(data, jar)` loads them. The same works for `storage`. The data includes session cookies and tokens, so whoever has it is logged in as you: protect it like a password. The jar also works with an `http.Client`.
 
 Error pages open like any other page. Check the status if you need to tell them apart, for example to slow down when a site asks for it:
 
@@ -89,6 +90,7 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 - Going back in the history loads the document again, with a GET request even if it was the answer to a form.
 - `confirm()` and `prompt()` return as if the user had dismissed them. Files cannot be chosen, and there is no drag and drop.
 - Iframes are not loaded.
+- Pages that share a `LocalStorage` see each other's changes, but get no `storage` events. `sessionStorage` and IndexedDB are not shared or saved.
 - `import()` in a classic script resolves relative paths against the page, not against the script.
 - A module that calls `import()` while it is still being evaluated cannot load a module that imports it back.
 
@@ -100,7 +102,7 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 - The same-origin policy is not enforced. A page can read any public URL that your process can reach, but not as the user who is logged in there: requests by scripts only carry cookies to the site of the page, and scripts only see the answer of another origin there if it allows that with CORS headers. Links and forms from other sites respect `SameSite`.
 - CORS preflight requests are only made for requests that carry cookies to another origin of the same site. A page can send any other request to any public URL, without cookies.
 
-- A shared jar gives every page the logins in it. A page cannot read the cookies of other sites, but its links and forms go there with them, as in a browser. Use a jar of its own for pages that should not do that.
+- A shared jar gives every page the logins in it. A page cannot read the cookies of other sites, but its links and forms go there with them, as in a browser. Use a jar of its own for pages that should not do that. `LocalStorage` is separate for each origin.
 
 ## How much of a page it reproduces
 
@@ -126,7 +128,7 @@ $ go run . -out out https://docsify.js.org/
 
 - `damnbrowser.go` runs the scripts of a document in order, resolves modules, decides when a page is idle, and blocks private addresses.
 - `navigate.go` goes from one document to the next and keeps the history.
-- `network.go` makes all requests, and `cookies.go` keeps the cookies.
+- `network.go` makes all requests, `cookies.go` keeps the cookies, and `storage.go` keeps `localStorage`.
 - `actions.go` clicks, types and selects. What that does to the page is in `js/src`.
 - `js/src` is the page environment in TypeScript. It adds what [linkedom](https://github.com/WebReflection/linkedom), the DOM, lacks (location, history, XMLHttpRequest, observers and more) and corrects some of its behavior. `js/page.bundle.js` is the bundle that the package embeds.
 - `cmd/spacompare` is the comparison with Chrome, in a module of its own.

@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { describe as describeError, report } from "../src/report.js";
-import { openPage, tick } from "./page.js";
+import { localStore, openPage, tick } from "./page.js";
 
 test("window is the global object, and document belongs to it", () => {
   const { win, document } = openPage();
@@ -143,7 +143,8 @@ test("methods without effect exist", () => {
 });
 
 test("what one document leaves to the next", () => {
-  const { win, env } = openPage();
+  const local = localStore();
+  const { win, env } = openPage("", { local });
   win.localStorage.setItem("length", "l");
   win.sessionStorage.setItem("k", "v");
   win.history.replaceState({ x: [1] }, "");
@@ -159,9 +160,9 @@ test("what one document leaves to the next", () => {
   const url = "https://example.com/dir/page?q=1";
   expect(left).toEqual({
     entries: [{ state: { x: [1] }, href: url }, { state: {}, href: `${url}#b` }, { state: null, href: `${url}#c` }, { state: null, href: `${url}#d` }],
-    index: 2, before: 0, after: 0, storage: [[["length", "l"], ["late", "1"]], [["k", "v"]]],
+    index: 2, before: 0, after: 0, session: [["k", "v"]],
   });
-  const next = openPage("", { carried: { ...left, before: 2, after: 1, referrer: "https://example.com/" } });
+  const next = openPage("", { local, carried: { ...left, before: 2, after: 1, referrer: "https://example.com/" } });
   expect([next.win.location.hash, next.win.history.length, next.document.referrer]).toEqual(["#c", 7, "https://example.com/"]);
   expect([next.win.localStorage.getItem("length"), next.win.localStorage.length, next.win.sessionStorage.getItem("k")]).toEqual(["l", 2, "v"]);
 });
