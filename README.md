@@ -91,7 +91,7 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 - Always pass a context with a deadline. `WaitIdle` has a time limit, but a script in an endless loop runs until the context ends.
 - Each document has an interpreter of its own, limited to 1 GiB of memory. A page, script or response may be up to 64 MiB, and all modules of a document together up to 256 MiB.
 - The same-origin policy is not enforced. A page can read any public URL that your process can reach, but not as the user who is logged in there: requests by scripts only carry cookies to the site of the page, and scripts only see the answer of another origin there if it allows that with CORS headers. Links and forms from other sites respect `SameSite`.
-- There are no CORS preflight requests. A page can send any request to another origin of its own site, with cookies if it asks for them.
+- CORS preflight requests are only made for requests that carry cookies to another origin of the same site. A page can send any other request to any public URL, without cookies.
 
 ## How much of a page it reproduces
 

@@ -19,13 +19,14 @@ const maxCookie = 4096
 const maxCookieAge = 400 * 24 * time.Hour
 
 // cookies keeps the cookies of a page. A jar of net/http does not tell whether
-// a cookie is HttpOnly or SameSite, so the values in it start with two
+// a cookie is HttpOnly, Secure or SameSite, so the values in it start with three
 // characters that do.
 type cookies struct{ jar *cookiejar.Jar }
 
 type cookie struct {
 	name, value string
 	httpOnly    bool
+	secure      bool
 	sameSite    http.SameSite
 }
 
@@ -38,7 +39,7 @@ func newCookies() *cookies {
 func (c *cookies) at(u *url.URL) []cookie {
 	var out []cookie
 	for _, k := range c.jar.Cookies(u) {
-		out = append(out, cookie{k.Name, k.Value[2:], k.Value[0] == 'h', http.SameSite(k.Value[1] - '0')})
+		out = append(out, cookie{k.Name, k.Value[3:], k.Value[0] == 'h', k.Value[1] == 's', http.SameSite(k.Value[2] - '0')})
 	}
 	return out
 }
@@ -46,14 +47,19 @@ func (c *cookies) at(u *url.URL) []cookie {
 // store applies a Set-Cookie line of a response from u.
 func (c *cookies) store(u *url.URL, line string) {
 	k := parseCookie(line)
-	if k == nil {
+	// Whoever controls a connection without encryption must not be able to set
+	// or replace Secure cookies.
+	if k == nil || !isSecure(u) && (k.Secure || c.covers(u, k, func(old cookie) bool { return old.secure })) {
 		return
 	}
-	flags := "-"
+	flags := []byte("--")
 	if k.HttpOnly {
-		flags = "h"
+		flags[0] = 'h'
 	}
-	k.Value = flags + strconv.Itoa(int(k.SameSite)) + k.Value
+	if k.Secure {
+		flags[1] = 's'
+	}
+	k.Value = string(flags) + strconv.Itoa(int(k.SameSite)) + k.Value
 	c.jar.SetCookies(u, []*http.Cookie{k})
 }
 
@@ -61,15 +67,49 @@ func (c *cookies) store(u *url.URL, line string) {
 // touch cookies that are HttpOnly.
 func (c *cookies) storeFromScript(u *url.URL, line string) {
 	k := parseCookie(line)
-	if k == nil || k.HttpOnly {
+	if k == nil || k.HttpOnly || c.covers(u, k, func(old cookie) bool { return old.httpOnly }) {
 		return
 	}
-	for _, old := range c.at(u) {
-		if old.httpOnly && old.name == k.Name {
-			return
+	c.store(u, line)
+}
+
+// covers reports whether the new cookie k from u would replace a cookie that
+// is protected, or be sent along with it under the same name. The cookies that
+// k would replace need not be visible at u, as k can name another path and a
+// parent domain.
+func (c *cookies) covers(u *url.URL, k *http.Cookie, protected func(cookie) bool) bool {
+	name := cookie{name: k.Name, value: k.Value}.sentName()
+	for _, host := range []string{u.Hostname(), strings.TrimPrefix(k.Domain, ".")} {
+		for _, path := range []string{u.Path, k.Path} {
+			if host == "" || path != "" && path[0] != '/' {
+				continue
+			}
+			for _, old := range c.at(&url.URL{Scheme: "https", Host: host, Path: path}) {
+				if protected(old) && old.sentName() == name {
+					return true
+				}
+			}
 		}
 	}
-	c.store(u, line)
+	return false
+}
+
+// sentName returns the name that a server sees. A cookie without a name is sent
+// as its value alone, which can look like a name and a value.
+func (k cookie) sentName() string {
+	if k.name != "" {
+		return k.name
+	}
+	name, _, _ := strings.Cut(k.value, "=")
+	return name
+}
+
+// isSecure reports whether browsers trust the connection to u. Like the jar,
+// they make an exception for the local host.
+func isSecure(u *url.URL) bool {
+	host := strings.ToLower(u.Hostname())
+	ip, err := netip.ParseAddr(host)
+	return u.Scheme == "https" || host == "localhost" || strings.HasSuffix(host, ".localhost") || err == nil && ip.IsLoopback()
 }
 
 // forScript returns the value of document.cookie.
@@ -136,9 +176,9 @@ func parseCookie(line string) *http.Cookie {
 	if c.SameSite == http.SameSiteNoneMode && !c.Secure {
 		c.SameSite = http.SameSiteLaxMode
 	}
-	lower := strings.ToLower(c.Name)
-	if strings.HasPrefix(lower, "__secure-") && !c.Secure ||
-		strings.HasPrefix(lower, "__host-") && (!c.Secure || c.Domain != "" || c.Path != "/") {
+	lower := strings.ToLower(cookie{name: c.Name, value: c.Value}.sentName())
+	secure, host := strings.HasPrefix(lower, "__secure-"), strings.HasPrefix(lower, "__host-")
+	if (secure || host) && (c.Name == "" || !c.Secure) || host && (c.Domain != "" || c.Path != "/") {
 		return nil
 	}
 	return c

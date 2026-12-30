@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	spidermonkey "github.com/goccy/go-spidermonkey"
@@ -37,26 +39,45 @@ type sender struct {
 
 type senderKey struct{}
 
-// trusts reports whether a request to u may carry and set cookies. The
-// same-origin policy is not enforced, so a page could read whatever another
-// site shows to a user who is logged in there. Its cookies are therefore only
-// used when the user agent as a whole goes to that site.
-func (s sender) trusts(u *url.URL) bool {
-	switch s.use {
-	case navigating:
-		return true
-	case including:
-		return sameSite(s.page, u)
-	case matching:
-		return sameOrigin(s.page, u)
-	default:
-		return false
+// trusts reports whether a request may carry and set cookies. The same-origin
+// policy is not enforced, so a page could read whatever another site shows to a
+// user who is logged in there. Its cookies are therefore only used when the user
+// agent as a whole goes to that site. A chain of redirects that has left the
+// page's origin or site is not trusted again when it returns.
+func (s sender) trusts(chain []*url.URL) bool {
+	near := map[use]func(a, b *url.URL) bool{including: sameSite, matching: sameOrigin}[s.use]
+	if near == nil {
+		return s.use == navigating
 	}
+	return !slices.ContainsFunc(chain, func(u *url.URL) bool { return !near(s.page, u) })
+}
+
+// chain returns the URLs of the redirects that led to a request, and its own.
+func chain(req *http.Request) []*url.URL {
+	out := []*url.URL{req.URL}
+	for req.Response != nil && req.Response.Request != nil {
+		req = req.Response.Request
+		out = append(out, req.URL)
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// origin returns the Origin for the last request of a chain. If another origin
+// has redirected the request to a third one or back, it is not the page alone
+// that chose the target, and browsers send "null".
+func (s sender) origin(chain []*url.URL) string {
+	for i, u := range chain[1:] {
+		if from := chain[i]; !sameOrigin(s.page, from) && !sameOrigin(from, u) {
+			return "null"
+		}
+	}
+	return origin(s.page)
 }
 
 // sends reports whether a request carries the cookie, if it is for this URL.
 func (s sender) sends(k cookie, req *http.Request) bool {
-	if !s.trusts(req.URL) {
+	if !s.trusts(chain(req)) {
 		return false
 	}
 	if s.use != navigating || s.page == nil || sameSite(s.page, req.URL) || k.sameSite == http.SameSiteNoneMode {
@@ -103,24 +124,102 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	set("Cookie", cookieHeader(t.cookies.at(req.URL), func(k cookie) bool { return s.sends(k, req) }))
 	set("Referer", s.referrer(req.URL))
 	set("Origin", "")
-	fetching := s.use == including || s.use == matching || s.use == omitting
-	if s.page != nil && (!isSafe(req.Method) || fetching && !sameOrigin(s.page, req.URL)) {
-		set("Origin", origin(s.page))
+	urls := chain(req)
+	trusted := s.trusts(urls)
+	// foreign is set if a response is for the page only if the server says so.
+	foreign := s.use != navigating && slices.ContainsFunc(urls, func(u *url.URL) bool { return !sameOrigin(s.page, u) })
+	if s.page != nil && (!isSafe(req.Method) || foreign) {
+		set("Origin", s.origin(urls))
+	}
+	checked := foreign && trusted
+	if checked {
+		if err := t.preflight(req); err != nil {
+			if req.Body != nil {
+				req.Body.Close()
+			}
+			return nil, err
+		}
 	}
 	res, err := t.base.RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}
-	if s.trusts(req.URL) {
+	if trusted {
 		for _, line := range res.Header.Values("Set-Cookie") {
 			t.cookies.store(req.URL, line)
 		}
-		if s.use == including && !sameOrigin(s.page, req.URL) && !shares(res, origin(s.page)) {
-			res.Body.Close()
-			return nil, fmt.Errorf("%s does not let %s read responses with credentials", origin(req.URL), origin(s.page))
-		}
+	}
+	if checked && !shares(res, req.Header.Get("Origin")) {
+		res.Body.Close()
+		return nil, fmt.Errorf("%s does not let %s read responses with credentials", origin(req.URL), origin(s.page))
 	}
 	return res, nil
+}
+
+// preflight asks the server whether a page of another origin may send a request
+// with cookies that a form could not send.
+func (t *transport) preflight(req *http.Request) error {
+	var names []string
+	for name, values := range req.Header {
+		if !isSimple(name, values) {
+			names = append(names, strings.ToLower(name))
+		}
+	}
+	simple := isSafe(req.Method) || req.Method == http.MethodPost
+	if simple && len(names) == 0 {
+		return nil
+	}
+	slices.Sort(names)
+	ask := req.Clone(req.Context())
+	ask.Method, ask.Body, ask.GetBody, ask.ContentLength = http.MethodOptions, nil, nil, 0
+	ask.Header = http.Header{
+		"Accept": {"*/*"}, "Origin": req.Header["Origin"], "User-Agent": req.Header["User-Agent"],
+		"Access-Control-Request-Method": {req.Method},
+	}
+	if len(names) > 0 {
+		ask.Header.Set("Access-Control-Request-Headers", strings.Join(names, ","))
+	}
+	res, err := t.base.RoundTrip(ask)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	// "*" does not count, as the request has credentials.
+	allows := func(header, name string, equal func(a, b string) bool) bool {
+		for v := range strings.SplitSeq(strings.Join(res.Header.Values(header), ","), ",") {
+			if equal(strings.TrimSpace(v), name) {
+				return true
+			}
+		}
+		return false
+	}
+	ok := res.StatusCode/100 == 2 && shares(res, req.Header.Get("Origin")) &&
+		(simple || allows("Access-Control-Allow-Methods", req.Method, func(a, b string) bool { return a == b }))
+	for _, name := range names {
+		ok = ok && allows("Access-Control-Allow-Headers", name, strings.EqualFold)
+	}
+	if !ok {
+		return fmt.Errorf("%s does not allow this %s request from %s", origin(req.URL), req.Method, req.Header.Get("Origin"))
+	}
+	return nil
+}
+
+// isSimple reports whether a page may send the header to another origin
+// without asking.
+func isSimple(name string, values []string) bool {
+	value := strings.Join(values, ", ")
+	switch name {
+	case "Cookie", "Origin", "Referer", "User-Agent":
+		return true // not chosen by the page, or harmless
+	case "Accept", "Accept-Language", "Content-Language":
+		return len(value) <= 128 && !strings.ContainsAny(value, "\"():<>?@[\\]{}")
+	case "Content-Type":
+		kind, _, err := mime.ParseMediaType(value)
+		return err == nil && len(value) <= 128 && !strings.ContainsAny(value, "\"():<>?@[\\]{}") &&
+			(kind == "application/x-www-form-urlencoded" || kind == "multipart/form-data" || kind == "text/plain")
+	default:
+		return false
+	}
 }
 
 // shares reports whether the server lets origin read the response although the

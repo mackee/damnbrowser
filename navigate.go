@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	spidermonkey "github.com/goccy/go-spidermonkey"
@@ -168,8 +169,7 @@ func (p *Page) load(nav navigation) (bool, error) {
 	default:
 		p.enter(nav.Replace)
 	}
-	v := p.visits[p.current]
-	v.Entries[v.Index].Href = final.String()
+	p.arrive(&final)
 
 	d := &document{page: p, url: &final, status: res.StatusCode, header: res.Header, exchanges: map[string]*exchange{}}
 	d.ctx, d.cancel = context.WithCancel(p.ctx)
@@ -240,6 +240,29 @@ func (p *Page) enter(replace bool) {
 		p.current++
 	}
 	p.visits = append(p.visits[:p.current], fresh)
+}
+
+// arrive notes the URL of the document that is loaded for the current entry. If
+// a redirect leads an entry of the history to another origin, the document must
+// not see the state and the URLs of the other entries, so it gets a visit of its
+// own.
+func (p *Page) arrive(u *url.URL) {
+	v, i := p.visits[p.current], p.visits[p.current].Index
+	if old, err := url.Parse(v.Entries[i].Href); v.Entries[i].Href != "" && (err != nil || !sameOrigin(old, u)) {
+		var split []*visit
+		if i > 0 {
+			split = append(split, &visit{Entries: v.Entries[:i:i], Index: i - 1})
+		}
+		at := p.current + len(split)
+		v = &visit{Entries: []entry{{State: json.RawMessage("null")}}}
+		split = append(split, v)
+		if rest := p.visits[p.current].Entries[i+1:]; len(rest) > 0 {
+			split = append(split, &visit{Entries: rest})
+		}
+		p.visits = slices.Replace(p.visits, p.current, p.current+1, split...)
+		p.current = at
+	}
+	v.Entries[v.Index].Href = u.String()
 }
 
 // traverse returns the visit and the entry that are delta entries before the

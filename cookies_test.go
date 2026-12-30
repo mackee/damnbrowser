@@ -62,6 +62,9 @@ func TestScriptCookies(t *testing.T) {
 		{"__host-a=1; Secure", ""},
 		{"__Host-a=1; path=/", ""},
 		{"__Host-a=1; Secure; path=/; domain=www.example.com", ""},
+		{"=__Secure-a=1; Secure", ""},
+		{"__Host-a; Secure; path=/", ""},
+		{"=a=1", "a=1"},
 		{"a=" + strings.Repeat("x", maxCookie-1), "a=" + strings.Repeat("x", maxCookie-1)},
 		{"a=" + strings.Repeat("x", maxCookie), ""},
 	} {
@@ -185,5 +188,60 @@ func TestFollow(t *testing.T) {
 	}
 	if err := follow(from, append(via, from)); err == nil {
 		t.Errorf("%d redirects are allowed", len(via)+1)
+	}
+}
+
+// A script must not replace or shadow an HttpOnly cookie, also where the page
+// cannot see it.
+func TestScriptsKeepHTTPOnlyCookies(t *testing.T) {
+	page := parseURL(t, "https://www.example.com/dir/page")
+	for _, tt := range []struct{ from, cookie, at, script string }{
+		{"https://www.example.com/", "sid=1; HttpOnly", "https://www.example.com/", "sid=2"},
+		{"https://www.example.com/", "sid=1; HttpOnly", "https://www.example.com/", "=sid=2"},
+		{"https://www.example.com/", "sid=1; HttpOnly; path=/admin", "https://www.example.com/admin", "sid=2; path=/admin"},
+		{"https://www.example.com/", "sid=1; HttpOnly; path=/admin", "https://www.example.com/admin/x", "sid=2; path=/admin/x"},
+		{"https://www.example.com/", "sid=1; HttpOnly; path=/admin", "https://www.example.com/admin", "sid=; path=/admin; max-age=0"},
+		{"https://example.com/", "sid=1; HttpOnly", "https://example.com/", "sid=2; path=/; domain=example.com"},
+		{"https://example.com/", "sid=1; HttpOnly; path=/admin", "https://example.com/admin", "sid=2; path=/admin; domain=.example.com"},
+	} {
+		c := newCookies()
+		c.store(parseURL(t, tt.from), tt.cookie)
+		c.storeFromScript(page, tt.script)
+		all := func(cookie) bool { return true }
+		if got := cookieHeader(c.at(parseURL(t, tt.at)), all); got != "sid=1" {
+			t.Errorf("%s then %s: %s gets %q", tt.cookie, tt.script, tt.at, got)
+		}
+	}
+	c := newCookies()
+	c.store(page, "sid=1; HttpOnly; path=/admin")
+	c.storeFromScript(page, "sid=2; path=/other")
+	if got := c.forScript(parseURL(t, "https://www.example.com/other")); got != "sid=2" {
+		t.Errorf("an unrelated path has %q", got)
+	}
+}
+
+func TestInsecureConnections(t *testing.T) {
+	for _, tt := range []struct{ url, line, want string }{
+		{"http://example.com/", "a=2", "s=1; a=2"},
+		{"http://example.com/", "a=2; Secure", "s=1"},
+		{"http://example.com/", "__Host-a=2; Secure; path=/", "s=1"},
+		{"http://example.com/", "s=2", "s=1"},
+		{"http://www.example.com/", "s=2; domain=example.com", "s=1"},
+		{"https://example.com/", "s=2", "s=2"},
+	} {
+		c := newCookies()
+		c.store(parseURL(t, "https://example.com/"), "s=1; Secure")
+		c.store(parseURL(t, tt.url), tt.line)
+		if got := c.forScript(parseURL(t, "https://example.com/")); got != tt.want {
+			t.Errorf("%s sets %s: got %q, want %q", tt.url, tt.line, got, tt.want)
+		}
+	}
+	for u, want := range map[string]bool{
+		"https://example.com": true, "http://example.com": false, "http://LOCALHOST:1": true, "http://a.localhost": true,
+		"http://127.0.0.1": true, "http://[::1]:1": true, "http://10.0.0.1": false, "http://notlocalhost": false,
+	} {
+		if got := isSecure(parseURL(t, u)); got != want {
+			t.Errorf("isSecure(%s) = %v", u, got)
+		}
 	}
 }
