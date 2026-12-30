@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -63,7 +64,7 @@ func (c *cookies) store(u *url.URL, line string) {
 	}
 	if k.Secure {
 		flags[1] = 's'
-		c.secure.Store(strings.ToLower(u.Hostname()), true)
+		c.secure.Store(jarHost(u), true)
 	}
 	k.Value = string(flags) + strconv.Itoa(int(k.SameSite)) + k.Value
 	c.jar.SetCookies(u, []*http.Cookie{k})
@@ -77,6 +78,13 @@ func (c *cookies) storeFromScript(u *url.URL, line string) {
 		return
 	}
 	c.store(u, line)
+}
+
+// jarHost returns the name of the host as the jar has it. The jar takes no
+// cookies from a host whose name cannot be converted.
+func jarHost(u *url.URL) string {
+	host, _ := idna.Punycode.ToASCII(strings.TrimSuffix(u.Hostname(), "."))
+	return strings.ToLower(host)
 }
 
 // covers reports whether the new cookie k from u would replace a cookie that

@@ -252,6 +252,21 @@ func TestInsecureConnections(t *testing.T) {
 			t.Errorf("another host sets %s: got %q, want %q", line, got, want)
 		}
 	}
+	// The jar has one form for all spellings of a host.
+	for secure, tt := range map[string]struct{ insecure, domain string }{
+		"https://www.example.com./": {"http://api.example.com/", "example.com"},
+		"https://WWW.Example.com/":  {"http://api.example.com/", "example.com"},
+		"https://www.日本語.jp/":       {"http://api.xn--wgv71a119e.jp/", "xn--wgv71a119e.jp"},
+		"https://日本語.example.com/":  {"http://api.example.com/", "example.com"},
+	} {
+		c := newCookies()
+		at := parseURL(t, secure)
+		c.store(at, "s=1; Secure")
+		c.store(parseURL(t, tt.insecure), "s=2; domain="+tt.domain)
+		if got := c.forScript(at); got != "s=1" {
+			t.Errorf("%s then %s: got %q", secure, tt.insecure, got)
+		}
+	}
 	for u, want := range map[string]bool{
 		"https://example.com": true, "http://example.com": false, "http://LOCALHOST:1": true, "http://a.localhost": true,
 		"http://127.0.0.1": true, "http://[::1]:1": true, "http://10.0.0.1": false, "http://notlocalhost": false,
