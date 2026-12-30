@@ -36,7 +36,7 @@ func TestOriginHeader(t *testing.T) {
 		tr := &transport{answer(func(r *http.Request) *http.Response {
 			got = r.Header
 			return &http.Response{Header: http.Header{}, Body: http.NoBody}
-		}), newCookies()}
+		}), NewCookieJar()}
 		req, err := http.NewRequestWithContext(context.WithValue(t.Context(), senderKey{}, tt.s), tt.method, tt.url, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -217,7 +217,7 @@ func TestPreflight(t *testing.T) {
 			}
 			sent = true
 			return &http.Response{StatusCode: 200, Header: allow("", ""), Body: http.NoBody}
-		}), newCookies()}
+		}), NewCookieJar()}
 		tr.cookies.store(page, "sid=1; domain=example.com")
 		req, err := http.NewRequestWithContext(context.WithValue(t.Context(), senderKey{}, sender{use: tt.use, page: page}), tt.method, tt.url, strings.NewReader("x"))
 		if err != nil {

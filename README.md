@@ -62,7 +62,14 @@ if err := p.Goto("https://example.com/orders"); err != nil {
 }
 ```
 
-Each `Open` starts without cookies.
+Each `Open` starts without cookies, unless you give the `Browser` a jar. All its pages then share their cookies, so you log in once and can open several pages at the same time:
+
+```go
+jar := damnbrowser.NewCookieJar()
+b := &damnbrowser.Browser{Jar: jar}
+```
+
+`json.Marshal(jar)` saves the cookies for the next run, and `json.Unmarshal(data, jar)` loads them. The data includes session cookies, so whoever has it is logged in as you: protect it like a password. The jar also works with an `http.Client`. It holds cookies only, so a site that keeps its login in `localStorage` needs a new login for each `Open`.
 
 Error pages open like any other page. Check the status if you need to tell them apart, for example to slow down when a site asks for it:
 
@@ -92,6 +99,8 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 - Each document has an interpreter of its own, limited to 1 GiB of memory. A page, script or response may be up to 64 MiB, and all modules of a document together up to 256 MiB.
 - The same-origin policy is not enforced. A page can read any public URL that your process can reach, but not as the user who is logged in there: requests by scripts only carry cookies to the site of the page, and scripts only see the answer of another origin there if it allows that with CORS headers. Links and forms from other sites respect `SameSite`.
 - CORS preflight requests are only made for requests that carry cookies to another origin of the same site. A page can send any other request to any public URL, without cookies.
+
+- A shared jar gives every page the logins in it. A page cannot read the cookies of other sites, but its links and forms go there with them, as in a browser. Use a jar of its own for pages that should not do that.
 
 ## How much of a page it reproduces
 

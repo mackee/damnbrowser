@@ -1,14 +1,17 @@
 package damnbrowser
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
-	"net/http/cookiejar"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
@@ -17,106 +20,292 @@ import (
 // maxCookie limits the size of a cookie's name and value in bytes.
 const maxCookie = 4096
 
+// maxCookies limits the cookies of a site, such as example.com with all its
+// subdomains.
+const maxCookies = 180
+
 // maxCookieAge is how long browsers keep a cookie at most.
 const maxCookieAge = 400 * 24 * time.Hour
 
-// cookies keeps the cookies of a page. A jar of net/http does not tell whether
-// a cookie is HttpOnly, Secure or SameSite, so the values in it start with three
-// characters that do.
-type cookies struct {
-	jar *cookiejar.Jar
-	// secure has the names of the hosts that have set Secure cookies.
-	secure sync.Map
+// CookieJar keeps cookies like a browser. Set Browser.Jar to share one between
+// pages, so that a login in one of them counts for all. It also implements
+// http.CookieJar, so an http.Client can use the same login.
+//
+// A jar can be saved with encoding/json and loaded again. That includes the
+// cookies without an expiry date, which browsers forget when they close, as
+// logins often depend on them. Protect the data like a password.
+//
+// The zero value is an empty jar. It is safe for concurrent use and must not be
+// copied.
+type CookieJar struct {
+	mu sync.Mutex
+	// sites has the cookies of each site in the order of their creation.
+	sites map[string][]cookie
 }
+
+var _ http.CookieJar = (*CookieJar)(nil)
 
 type cookie struct {
-	name, value string
-	httpOnly    bool
-	secure      bool
-	sameSite    http.SameSite
+	name, value  string
+	domain, path string
+	// hostOnly is set if subdomains do not get the cookie.
+	hostOnly, secure, httpOnly bool
+	sameSite                   http.SameSite
+	// expires is zero for a session cookie.
+	expires time.Time
 }
 
-func newCookies() *cookies {
-	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List}) // never fails
-	return &cookies{jar: jar}
+// NewCookieJar returns an empty jar.
+func NewCookieJar() *CookieJar { return &CookieJar{} }
+
+// SetCookies implements http.CookieJar. It ignores cookies that a browser would
+// not accept from u.
+func (j *CookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	for _, k := range cookies {
+		c := *k
+		if c.Quoted {
+			c.Value = `"` + c.Value + `"`
+		}
+		j.set(u, &c, false)
+	}
 }
 
-// at returns the cookies for a URL.
-func (c *cookies) at(u *url.URL) []cookie {
-	var out []cookie
-	for _, k := range c.jar.Cookies(u) {
-		out = append(out, cookie{k.Name, k.Value[3:], k.Value[0] == 'h', k.Value[1] == 's', http.SameSite(k.Value[2] - '0')})
+// Cookies implements http.CookieJar. As the interface has no room for more, the
+// result has only names and values, and an http.Client does not respect
+// SameSite.
+func (j *CookieJar) Cookies(u *url.URL) []*http.Cookie {
+	var out []*http.Cookie
+	for _, k := range j.at(u) {
+		if k.name == "" {
+			continue // net/http cannot send it
+		}
+		c := &http.Cookie{Name: k.name, Value: k.value}
+		if n := len(k.value); n > 1 && k.value[0] == '"' && k.value[n-1] == '"' {
+			c.Value, c.Quoted = k.value[1:n-1], true
+		}
+		out = append(out, c)
 	}
 	return out
 }
 
+// savedCookie is a cookie in JSON.
+type savedCookie struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	// Raw has the name and the value if they are not UTF-8.
+	Raw      *[2][]byte `json:"raw,omitempty"`
+	Domain   string     `json:"domain"`
+	HostOnly bool       `json:"hostOnly,omitempty"`
+	Path     string     `json:"path"`
+	Secure   bool       `json:"secure,omitempty"`
+	HTTPOnly bool       `json:"httpOnly,omitempty"`
+	SameSite string     `json:"sameSite,omitempty"`
+	Expires  time.Time  `json:"expires,omitzero"`
+}
+
+type savedJar struct {
+	Cookies []savedCookie `json:"cookies"`
+}
+
+var sameSiteNames = map[string]http.SameSite{
+	"lax": http.SameSiteLaxMode, "strict": http.SameSiteStrictMode, "none": http.SameSiteNoneMode,
+}
+
+// MarshalJSON returns all cookies that have not expired.
+func (j *CookieJar) MarshalJSON() ([]byte, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	saved := savedJar{Cookies: []savedCookie{}}
+	for _, site := range slices.Sorted(maps.Keys(j.sites)) {
+		for _, k := range j.current(site) {
+			s := savedCookie{
+				Name: k.name, Value: k.value, Domain: k.domain, HostOnly: k.hostOnly, Path: k.path,
+				Secure: k.secure, HTTPOnly: k.httpOnly, Expires: k.expires,
+			}
+			if !utf8.ValidString(k.name + k.value) {
+				s.Name, s.Value, s.Raw = "", "", &[2][]byte{[]byte(k.name), []byte(k.value)}
+			}
+			for name, mode := range sameSiteNames {
+				if mode == k.sameSite {
+					s.SameSite = name
+				}
+			}
+			saved.Cookies = append(saved.Cookies, s)
+		}
+	}
+	return json.Marshal(saved)
+}
+
+// UnmarshalJSON replaces the cookies of the jar. It leaves out those that have
+// expired or that a browser would not accept.
+func (j *CookieJar) UnmarshalJSON(data []byte) error {
+	var saved savedJar
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return err
+	}
+	var loaded CookieJar
+	for _, s := range saved.Cookies {
+		if s.Raw != nil {
+			s.Name, s.Value = string(s.Raw[0]), string(s.Raw[1])
+		}
+		k := &http.Cookie{
+			Name: s.Name, Value: s.Value, Path: s.Path, Secure: s.Secure, HttpOnly: s.HTTPOnly,
+			SameSite: sameSiteNames[s.SameSite], Expires: s.Expires,
+		}
+		if !s.HostOnly {
+			k.Domain = s.Domain
+		}
+		host := s.Domain
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		loaded.set(&url.URL{Scheme: "https", Host: host}, k, false)
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.sites = loaded.sites
+	return nil
+}
+
+// current removes the expired cookies of a site and returns the others.
+func (j *CookieJar) current(site string) []cookie {
+	now := time.Now()
+	list := slices.DeleteFunc(j.sites[site], func(k cookie) bool { return !k.expires.IsZero() && !k.expires.After(now) })
+	if len(list) == 0 {
+		delete(j.sites, site)
+		return nil
+	}
+	j.sites[site] = list
+	return list
+}
+
+// at returns the cookies for a URL in the order in which they are sent.
+func (j *CookieJar) at(u *url.URL) []cookie {
+	host := jarHost(u)
+	if host == "" {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var out []cookie
+	for _, k := range j.current(siteOf(host)) {
+		if k.reaches(host) && within(u.Path, k.path) && (!k.secure || isSecure(u)) {
+			out = append(out, k)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b cookie) int { return len(b.path) - len(a.path) })
+	return out
+}
+
+// reaches reports whether the cookie is for the host.
+func (k cookie) reaches(host string) bool {
+	return host == k.domain || !k.hostOnly && isSubdomain(host, k.domain)
+}
+
+func isSubdomain(host, domain string) bool { return strings.HasSuffix(host, "."+domain) }
+
+// within reports whether a cookie with the path dir is for the path p.
+func within(p, dir string) bool {
+	if p == "" {
+		p = "/"
+	}
+	rest, ok := strings.CutPrefix(p, dir)
+	return ok && (rest == "" || rest[0] == '/' || strings.HasSuffix(dir, "/"))
+}
+
 // store applies a Set-Cookie line of a response from u.
-func (c *cookies) store(u *url.URL, line string) {
-	k := parseCookie(line)
-	// Whoever controls a connection without encryption must not be able to set
-	// or replace Secure cookies.
-	if k == nil || !isSecure(u) && (k.Secure || c.covers(u, k, func(old cookie) bool { return old.secure })) {
-		return
+func (j *CookieJar) store(u *url.URL, line string) {
+	if k := parseCookie(line); k != nil {
+		j.set(u, k, false)
 	}
-	flags := []byte("--")
-	if k.HttpOnly {
-		flags[0] = 'h'
-	}
-	if k.Secure {
-		flags[1] = 's'
-		c.secure.Store(jarHost(u), true)
-	}
-	k.Value = string(flags) + strconv.Itoa(int(k.SameSite)) + k.Value
-	c.jar.SetCookies(u, []*http.Cookie{k})
 }
 
 // storeFromScript applies an assignment to document.cookie. Scripts cannot
 // touch cookies that are HttpOnly.
-func (c *cookies) storeFromScript(u *url.URL, line string) {
-	k := parseCookie(line)
-	if k == nil || k.HttpOnly || c.covers(u, k, func(old cookie) bool { return old.httpOnly }) {
+func (j *CookieJar) storeFromScript(u *url.URL, line string) {
+	if k := parseCookie(line); k != nil && !k.HttpOnly {
+		j.set(u, k, true)
+	}
+}
+
+// forScript returns the value of document.cookie.
+func (j *CookieJar) forScript(u *url.URL) string {
+	return cookieHeader(j.at(u), func(k cookie) bool { return !k.httpOnly })
+}
+
+// set adds, replaces or removes a cookie as RFC 6265 and its draft successor
+// say, or ignores it if they do not allow it.
+func (j *CookieJar) set(u *url.URL, c *http.Cookie, script bool) {
+	host := jarHost(u)
+	domain, hostOnly := cookieDomain(host, c.Domain)
+	if domain == "" || !isValid(c) {
 		return
 	}
-	c.store(u, line)
-}
-
-// jarHost returns the name of the host as the jar has it. The jar takes no
-// cookies from a host whose name cannot be converted.
-func jarHost(u *url.URL) string {
-	host, _ := idna.Punycode.ToASCII(strings.TrimSuffix(u.Hostname(), "."))
-	return strings.ToLower(host)
-}
-
-// covers reports whether the new cookie k from u would replace a cookie that
-// is protected, or be sent along with it under the same name. The cookies that
-// k would replace need not be visible at u, as k can name another path and a
-// parent domain.
-func (c *cookies) covers(u *url.URL, k *http.Cookie, protected func(cookie) bool) bool {
-	name := cookie{name: k.Name, value: k.Value}.sentName()
-	domain := strings.ToLower(strings.TrimPrefix(k.Domain, "."))
-	hosts := []string{u.Host, domain}
-	if !isSecure(u) && domain != "" {
-		// The new cookie would also be sent to the other hosts of the domain.
-		c.secure.Range(func(host, _ any) bool {
-			if strings.HasSuffix(host.(string), "."+domain) {
-				hosts = append(hosts, host.(string))
-			}
-			return true
-		})
+	k := cookie{
+		name: c.Name, value: c.Value, domain: domain, path: c.Path, hostOnly: hostOnly,
+		secure: c.Secure, httpOnly: c.HttpOnly, sameSite: c.SameSite,
 	}
-	for _, host := range hosts {
-		for _, path := range []string{u.Path, k.Path} {
-			if host == "" || path != "" && path[0] != '/' {
-				continue
-			}
-			for _, old := range c.at(&url.URL{Scheme: "https", Host: host, Path: path}) {
-				if protected(old) && old.sentName() == name {
-					return true
-				}
-			}
+	if !strings.HasPrefix(k.path, "/") {
+		k.path = defaultPath(u.Path)
+	}
+	if k.sameSite == http.SameSiteNoneMode && !k.secure {
+		k.sameSite = http.SameSiteLaxMode
+	}
+	now := time.Now()
+	remove := c.MaxAge < 0
+	switch latest := now.Add(maxCookieAge); {
+	case c.MaxAge > 0:
+		k.expires = now.Add(time.Duration(min(c.MaxAge, int(maxCookieAge/time.Second))) * time.Second)
+	case c.MaxAge == 0 && !c.Expires.IsZero():
+		remove = !c.Expires.After(now)
+		k.expires = c.Expires
+		if latest.Before(k.expires) {
+			k.expires = latest
 		}
 	}
-	return false
+
+	// Whoever controls a connection without encryption must not be able to set
+	// or replace Secure cookies.
+	insecure := !isSecure(u)
+	if insecure && k.secure {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	site := siteOf(host)
+	list := j.current(site)
+	for _, old := range list {
+		if (script && old.httpOnly || insecure && old.secure) && k.covers(old, host, u.Path) {
+			return
+		}
+	}
+	i := slices.IndexFunc(list, func(old cookie) bool {
+		return old.name == k.name && old.domain == k.domain && old.path == k.path
+	})
+	switch {
+	case i >= 0 && remove:
+		list = slices.Delete(list, i, i+1)
+	case i >= 0:
+		list[i] = k
+	case remove || len(list) >= maxCookies:
+		return
+	default:
+		list = append(list, k)
+	}
+	if j.sites == nil {
+		j.sites = map[string][]cookie{}
+	}
+	j.sites[site] = list
+}
+
+// covers reports whether the new cookie k, which comes from the given host and
+// path, would replace the old one or be sent along with it under the same name.
+// The old one need not be visible there, as k can name another path and a
+// parent domain.
+func (k cookie) covers(old cookie, host, path string) bool {
+	return k.sentName() == old.sentName() &&
+		(within(path, old.path) || within(k.path, old.path)) &&
+		(old.reaches(host) || old.reaches(k.domain) || !k.hostOnly && isSubdomain(old.domain, k.domain))
 }
 
 // sentName returns the name that a server sees. A cookie without a name is sent
@@ -129,17 +318,91 @@ func (k cookie) sentName() string {
 	return strings.Trim(name, " \t") // like servers do
 }
 
-// isSecure reports whether browsers trust the connection to u. Like the jar,
-// they make an exception for the local host.
+// isValid reports whether browsers accept the cookie apart from its domain.
+func isValid(c *http.Cookie) bool {
+	control := func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f || r == ';' }
+	if size := len(c.Name) + len(c.Value); size == 0 || size > maxCookie ||
+		strings.ContainsFunc(c.Name+c.Value+c.Path, control) || strings.Contains(c.Name, "=") {
+		return false
+	}
+	lower := strings.ToLower(cookie{name: c.Name, value: c.Value}.sentName())
+	secure, host := strings.HasPrefix(lower, "__secure-"), strings.HasPrefix(lower, "__host-")
+	return !(secure || host) || c.Name != "" && c.Secure && (!host || c.Domain == "" && c.Path == "/")
+}
+
+// cookieDomain returns the domain of a cookie that a host sets with a Domain
+// attribute, or "" if it must not.
+func cookieDomain(host, attribute string) (domain string, hostOnly bool) {
+	if attribute == "" {
+		return host, true
+	}
+	domain = strings.ToLower(strings.TrimPrefix(attribute, "."))
+	switch {
+	case host == "" || domain == "":
+		return "", false
+	case isIP(host):
+		// Browsers do not ignore a leading dot here.
+		if attribute != host {
+			return "", false
+		}
+		return host, true
+	case isPublicSuffix(domain) && domain == host:
+		return host, true
+	case isPublicSuffix(domain):
+		return "", false
+	case domain != host && !isSubdomain(host, domain):
+		return "", false
+	}
+	return domain, false
+}
+
+func isPublicSuffix(domain string) bool {
+	suffix, _ := publicsuffix.PublicSuffix(domain)
+	return suffix == domain
+}
+
+// siteOf returns the key of a host in CookieJar.sites.
+func siteOf(host string) string {
+	if !isIP(host) {
+		if site, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+			return site
+		}
+	}
+	return host
+}
+
+// defaultPath returns the path of a cookie that does not name one.
+func defaultPath(p string) string {
+	if i := strings.LastIndex(p, "/"); i > 0 && p[0] == '/' {
+		return p[:i]
+	}
+	return "/"
+}
+
+// jarHost returns the one form that the jar has for all spellings of a host, or
+// "" if there can be no cookies for u.
+func jarHost(u *url.URL) string {
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return ""
+	}
+	host, err := idna.Punycode.ToASCII(strings.TrimSuffix(u.Hostname(), "."))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(host)
+}
+
+// isSecure reports whether browsers trust the connection to u, which they also
+// do for the local host.
 func isSecure(u *url.URL) bool {
 	host := strings.ToLower(u.Hostname())
 	ip, err := netip.ParseAddr(host)
 	return u.Scheme == "https" || host == "localhost" || strings.HasSuffix(host, ".localhost") || err == nil && ip.IsLoopback()
 }
 
-// forScript returns the value of document.cookie.
-func (c *cookies) forScript(u *url.URL) string {
-	return cookieHeader(c.at(u), func(k cookie) bool { return !k.httpOnly })
+func isIP(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
 }
 
 func cookieHeader(list []cookie, use func(cookie) bool) string {
@@ -157,7 +420,7 @@ func cookieHeader(list []cookie, use func(cookie) bool) string {
 }
 
 // parseCookie parses a Set-Cookie line like RFC 6265 says and returns nil if it
-// has to be ignored. The parser of net/http drops values that browsers accept,
+// cannot be read. The parser of net/http drops values that browsers accept,
 // such as JSON.
 func parseCookie(line string) *http.Cookie {
 	if strings.ContainsFunc(line, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
@@ -169,9 +432,6 @@ func parseCookie(line string) *http.Cookie {
 		name, value = "", pair
 	}
 	c := &http.Cookie{Name: strings.Trim(name, " \t"), Value: strings.Trim(value, " \t")}
-	if size := len(c.Name) + len(c.Value); size == 0 || size > maxCookie {
-		return nil
-	}
 	for attribute := range strings.SplitSeq(rest, ";") {
 		key, value, _ := strings.Cut(attribute, "=")
 		value = strings.Trim(value, " \t")
@@ -193,18 +453,8 @@ func parseCookie(line string) *http.Cookie {
 				c.MaxAge = age
 			}
 		case "samesite":
-			c.SameSite = map[string]http.SameSite{
-				"lax": http.SameSiteLaxMode, "strict": http.SameSiteStrictMode, "none": http.SameSiteNoneMode,
-			}[strings.ToLower(value)]
+			c.SameSite = sameSiteNames[strings.ToLower(value)]
 		}
-	}
-	if c.SameSite == http.SameSiteNoneMode && !c.Secure {
-		c.SameSite = http.SameSiteLaxMode
-	}
-	lower := strings.ToLower(cookie{name: c.Name, value: c.Value}.sentName())
-	secure, host := strings.HasPrefix(lower, "__secure-"), strings.HasPrefix(lower, "__host-")
-	if (secure || host) && (c.Name == "" || !c.Secure) || host && (c.Domain != "" || c.Path != "/") {
-		return nil
 	}
 	return c
 }
@@ -257,10 +507,7 @@ func sameSite(a, b *url.URL) bool {
 	if x == y {
 		return true
 	}
-	if _, err := netip.ParseAddr(x); err == nil {
-		return false
-	}
-	if _, err := netip.ParseAddr(y); err == nil {
+	if isIP(x) || isIP(y) {
 		return false
 	}
 	x, errX := publicsuffix.EffectiveTLDPlusOne(x)

@@ -68,14 +68,14 @@ func TestScriptCookies(t *testing.T) {
 		{"a=" + strings.Repeat("x", maxCookie-1), "a=" + strings.Repeat("x", maxCookie-1)},
 		{"a=" + strings.Repeat("x", maxCookie), ""},
 	} {
-		c := newCookies()
+		c := NewCookieJar()
 		c.storeFromScript(u, tt.line)
 		if got := c.forScript(u); got != tt.want {
 			t.Errorf("document.cookie = %.60q gives %.60q, want %.60q", tt.line, got, tt.want)
 		}
 	}
 	// Setting a cookie again changes or removes it, and it keeps its place.
-	c := newCookies()
+	c := NewCookieJar()
 	for _, line := range []string{"a=1", "b=2", "c=3", "a=4", "b=; max-age=0", ""} {
 		c.storeFromScript(u, line)
 	}
@@ -87,7 +87,7 @@ func TestScriptCookies(t *testing.T) {
 func TestCookieRoundTrip(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		u := parseURL(t, "https://example.com/")
-		c := newCookies()
+		c := NewCookieJar()
 		model := map[string]string{}
 		for range rapid.IntRange(1, 6).Draw(t, "cookies") {
 			name := rapid.StringMatching("[a-cX!#$%&'*+.^_`|~-]{1,2}").Draw(t, "name")
@@ -207,7 +207,7 @@ func TestScriptsKeepHTTPOnlyCookies(t *testing.T) {
 		{"https://example.com/", "sid=1; HttpOnly", "https://example.com/", "sid=2; path=/; domain=example.com"},
 		{"https://example.com/", "sid=1; HttpOnly; path=/admin", "https://example.com/admin", "sid=2; path=/admin; domain=.example.com"},
 	} {
-		c := newCookies()
+		c := NewCookieJar()
 		c.store(parseURL(t, tt.from), tt.cookie)
 		c.storeFromScript(page, tt.script)
 		all := func(cookie) bool { return true }
@@ -215,7 +215,7 @@ func TestScriptsKeepHTTPOnlyCookies(t *testing.T) {
 			t.Errorf("%s then %s: %s gets %q", tt.cookie, tt.script, tt.at, got)
 		}
 	}
-	c := newCookies()
+	c := NewCookieJar()
 	c.store(page, "sid=1; HttpOnly; path=/admin")
 	c.storeFromScript(page, "sid=2; path=/other")
 	if got := c.forScript(parseURL(t, "https://www.example.com/other")); got != "sid=2" {
@@ -232,7 +232,7 @@ func TestInsecureConnections(t *testing.T) {
 		{"http://www.example.com/", "s=2; domain=example.com", "s=1"},
 		{"https://example.com/", "s=2", "s=2"},
 	} {
-		c := newCookies()
+		c := NewCookieJar()
 		c.store(parseURL(t, "https://example.com/"), "s=1; Secure")
 		c.store(parseURL(t, tt.url), tt.line)
 		if got := c.forScript(parseURL(t, "https://example.com/")); got != tt.want {
@@ -244,7 +244,7 @@ func TestInsecureConnections(t *testing.T) {
 		"s=2; domain=example.com": "s=1", "s=2; domain=.EXAMPLE.com; path=/a": "s=1", "=s =2; domain=example.com": "s=1",
 		"b=2; domain=example.com": "s=1; b=2", "s=2": "s=1",
 	} {
-		c := newCookies()
+		c := NewCookieJar()
 		at := parseURL(t, "https://www.example.com/a")
 		c.store(at, "s=1; Secure; path=/")
 		c.store(parseURL(t, "http://api.example.com/"), line)
@@ -259,7 +259,7 @@ func TestInsecureConnections(t *testing.T) {
 		"https://www.日本語.jp/":       {"http://api.xn--wgv71a119e.jp/", "xn--wgv71a119e.jp"},
 		"https://日本語.example.com/":  {"http://api.example.com/", "example.com"},
 	} {
-		c := newCookies()
+		c := NewCookieJar()
 		at := parseURL(t, secure)
 		c.store(at, "s=1; Secure")
 		c.store(parseURL(t, tt.insecure), "s=2; domain="+tt.domain)
@@ -279,7 +279,7 @@ func TestInsecureConnections(t *testing.T) {
 
 func TestProtectedCookiesOfAddresses(t *testing.T) {
 	for _, host := range []string{"[::1]", "[::1]:8080", "[2001:db8::1]", "192.0.2.1", "192.0.2.1:8080", "localhost:8080"} {
-		c := newCookies()
+		c := NewCookieJar()
 		u := parseURL(t, "https://"+host+"/")
 		c.store(u, "sid=1; HttpOnly")
 		c.storeFromScript(u, "sid=2")

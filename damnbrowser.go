@@ -54,6 +54,9 @@ type Browser struct {
 	UserAgent string
 	// Logger receives console output and script errors. Nil discards them.
 	Logger *slog.Logger
+	// Jar keeps the cookies of all pages. If it is nil, each page starts without
+	// cookies and has its own.
+	Jar *CookieJar
 }
 
 type script struct {
@@ -91,7 +94,10 @@ func (b *Browser) Open(ctx context.Context, url string) (*Page, error) {
 }
 
 func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
-	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, storage: map[string]json.RawMessage{}, cookies: newCookies()}
+	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, storage: map[string]json.RawMessage{}, cookies: b.Jar}
+	if p.cookies == nil {
+		p.cookies = NewCookieJar()
+	}
 	if p.log == nil {
 		p.log = slog.New(slog.DiscardHandler)
 	}
@@ -171,7 +177,7 @@ type Page struct {
 	log     *slog.Logger
 	agent   string
 	client  *http.Client
-	cookies *cookies
+	cookies *CookieJar
 	// storage holds localStorage and sessionStorage by origin.
 	storage map[string]json.RawMessage
 	visits  []*visit

@@ -109,7 +109,7 @@ func origin(u *url.URL) string { return u.Scheme + "://" + u.Host }
 // keeps the cookies of each response.
 type transport struct {
 	base    http.RoundTripper
-	cookies *cookies
+	cookies *CookieJar
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
