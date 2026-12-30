@@ -6,6 +6,27 @@ export interface Host {
   /** Fetches the source of a script. */
   fetchText(url: string): string | Promise<string>;
   importModule(url: string): Promise<unknown>;
+  /** Loads another document once the code that is running has finished. */
+  navigate(request: Navigation): void;
+  /** The value of document.cookie at a URL of the document. */
+  cookies(href: string): string;
+  setCookie(line: string, href: string): void;
+}
+
+/** A way out of the document. */
+export interface Navigation {
+  readonly url?: string;
+  /** The URL of the document, or empty to keep it from the server. */
+  readonly from: string;
+  /** The body of a POST request. */
+  readonly body?: string;
+  readonly contentType?: string;
+  /** Takes the place of the current entry in the history. */
+  readonly replace?: boolean;
+  /** Loads the current entry again. */
+  readonly reload?: boolean;
+  /** Goes to another document in the history; see Session.beyond. */
+  readonly delta?: number;
 }
 
 export interface Page {

@@ -1,21 +1,36 @@
 // The entry point of the bundle that damnbrowser.go runs before a page.
-import { createEnvironment, type Environment } from "./environment.js";
+import { createEnvironment, type Carried, type Environment } from "./environment.js";
+import { createFetch, type Wire } from "./fetch.js";
 import { moduleName } from "./module-name.js";
-import type { Win } from "./page.js";
+import type { Host, Navigation, Win } from "./page.js";
 
 declare global {
-  /** Provided by damnbrowser.go. */
-  function __browser_fetch(url: string): string;
   var __browser: Environment;
 }
 
+/** Takes a function of damnbrowser.go away from the page. */
+function take<T>(name: string): T {
+  const key = `__browser_${name}`;
+  const value = Reflect.get(globalThis, key) as T;
+  Reflect.deleteProperty(globalThis, key);
+  return value;
+}
+
+const wire: Wire = { send: take("send"), receive: take("receive"), end: take("end") };
+const navigate = take<(request: string) => void>("navigate");
+const host: Host = {
+  fetchText: take("script"),
+  importModule: (src) => import(moduleName(src)),
+  navigate: (request: Navigation) => navigate(JSON.stringify(request)),
+  cookies: take("cookies"),
+  setCookie: take("setCookie"),
+};
+
 /** Returns the page's scripts as JSON. */
-function boot(html: string, url: string, userAgent: string): string {
-  const host = {
-    fetchText: __browser_fetch,
-    importModule: (src: string) => import(moduleName(src)),
-  };
-  globalThis.__browser = createEnvironment(globalThis as Win, host, html, url, userAgent);
+function boot(html: string, url: string, userAgent: string, carried: Carried): string {
+  const { fetch, abort } = createFetch(wire, () => location.href);
+  Object.assign(globalThis, { __native_fetch: fetch, __native_fetch_abort: abort });
+  globalThis.__browser = createEnvironment(globalThis as Win, host, html, url, userAgent, carried);
   return JSON.stringify(__browser.scripts);
 }
 

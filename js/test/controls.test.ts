@@ -200,7 +200,7 @@ test("labels and their controls", () => {
 });
 
 test("FormData and submitted forms take the controls that count", () => {
-  const { win, document } = openPage(`<form action="/go?old=1"><input name=a value=1><input value=x><input name=off disabled value=x>
+  const { win, document, navigate } = openPage(`<form action="/go?old=1"><input name=a value=1><input value=x><input name=off disabled value=x>
     <input type=checkbox name=c checked><input type=checkbox name=d><input type=file name=f><input type=reset name=r value=x>
     <select name=s multiple><option selected>p</option><option selected disabled>q</option><option selected>r</option></select>
     <fieldset name=fs disabled><legend><input name=l value=2></legend><input name=m></fieldset>
@@ -214,26 +214,29 @@ test("FormData and submitted forms take the controls that count", () => {
   expect(() => new win.FormData(b as unknown as HTMLFormElement)).toThrow(TypeError);
   const submitted = vi.fn((e: SubmitEvent) => e.submitter);
   win.addEventListener("submit", submitted);
-  vi.spyOn(console, "warn").mockImplementation(() => {});
   form.requestSubmit(n);
-  expect(win.location.href).toBe("https://example.com/other?a=1&c=on&s=p&s=r&l=2&t=x&n=4");
   form.submit();
-  expect(win.location.href).toBe("https://example.com/go?a=1&c=on&s=p&s=r&l=2&t=x");
+  const from = win.location.href;
+  expect(navigate.mock.calls).toEqual([
+    [{ url: "https://example.com/other?a=1&c=on&s=p&s=r&l=2&t=x&n=4", from }],
+    [{ url: "https://example.com/go?a=1&c=on&s=p&s=r&l=2&t=x", from }],
+  ]);
   expect(submitted.mock.results.map((r) => r.value)).toEqual([n]);
   expect(() => form.requestSubmit(form)).toThrow(TypeError);
   const other = document.createElement("button");
   expect(() => form.requestSubmit(other)).toThrow(expect.objectContaining({ name: "NotFoundError" }));
-  vi.restoreAllMocks();
 });
 
 test("forms that are not sent", () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const { win, document } = openPage("<form method=POST action=/x><input name=a></form>");
+  const { win, document, navigate } = openPage("<form method=POST action=/x><input name=a></form>");
   const form = $<HTMLFormElement>(document, "form");
   const { href } = win.location;
   expect([form.method, form.action]).toEqual(["post", "https://example.com/x"]);
+  form.target = "other";
   form.submit();
   expect(warn.mock.calls[0]![0]).toContain("https://example.com/x");
+  form.target = "_SELF";
   form.method = "dialog";
   form.submit();
   form.method = "other";
@@ -243,7 +246,8 @@ test("forms that are not sent", () => {
   form.onsubmit = null;
   form.remove();
   form.requestSubmit();
-  expect(win.location.href).toBe(href);
+  form.submit();
+  expect(navigate).not.toHaveBeenCalled();
   form.removeAttribute("action");
   expect(form.action).toBe(href);
   warn.mockRestore();
@@ -521,4 +525,30 @@ test("form.0 and similar names", () => {
   const form = $<HTMLFormElement>(document, "form");
   expect(form[11]).toBe(form.elements[11]);
   expect([form["x1"], form["1x"]]).toEqual([form.elements[12], form.elements[13]]);
+});
+
+test("the body of a POST form", () => {
+  const { document, navigate } = openPage("<form method=post action=/x><input name='a\"' value='é &'><textarea name=t></textarea></form>");
+  const form = $<HTMLFormElement>(document, "form");
+  $<HTMLTextAreaElement>(document, "textarea").value = "1\n2\r3\r\n4";
+  const sent = (enctype?: string) => {
+    if (enctype) form.setAttribute("enctype", enctype);
+    form.submit();
+    const { url, from, ...rest } = navigate.mock.lastCall![0];
+    expect([url, from]).toEqual(["https://example.com/x", document.URL]);
+    return rest;
+  };
+  const urlencoded = { body: "a%22=%C3%A9+%26&t=1%0D%0A2%0D%0A3%0D%0A4", contentType: "application/x-www-form-urlencoded" };
+  expect(sent()).toEqual(urlencoded);
+  expect(sent("other")).toEqual(urlencoded);
+  expect(sent("TEXT/plain")).toEqual({ body: 'a"=é &\r\nt=1\r\n2\r\n3\r\n4\r\n', contentType: "text/plain" });
+  const { body, contentType } = sent("multipart/form-data");
+  const boundary = /^multipart\/form-data; boundary=(-{4}FormBoundary[a-z0-9]{10,})$/.exec(contentType!)![1];
+  expect(body).toBe([
+    `--${boundary}`, 'Content-Disposition: form-data; name="a%22"', "", "é &",
+    `--${boundary}`, 'Content-Disposition: form-data; name="t"', "", "1\r\n2\r\n3\r\n4", `--${boundary}--`, "",
+  ].join("\r\n"));
+  expect(sent().contentType).not.toBe(contentType);
+  $(document, "input").setAttribute("name", "a\nb");
+  expect(sent().body).toContain('name="a%0D%0Ab"');
 });

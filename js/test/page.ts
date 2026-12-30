@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
-import { createEnvironment } from "../src/environment.js";
+import { vi } from "vitest";
+import { type Carried, createEnvironment } from "../src/environment.js";
 import type { Host, Win } from "../src/page.js";
 
 // In production every page has an interpreter of its own. Here all pages share
@@ -24,20 +25,22 @@ function restoreClasses() {
 }
 
 /** A page on an object of its own, so tests do not share globals. */
-export function openPage(html = "", options: Partial<Host> & { url?: string; fetch?: typeof fetch } = {}) {
-  const { url = "https://example.com/dir/page?q=1", fetch = () => Promise.reject(new TypeError("offline")), ...host } = options;
+export function openPage(html = "", options: Partial<Host> & { url?: string; fetch?: typeof fetch; carried?: Carried } = {}) {
+  const { url = "https://example.com/dir/page?q=1", fetch = () => Promise.reject(new TypeError("offline")), carried, ...host } = options;
   restoreClasses();
   const { timeOrigin } = performance;
   const timers = { timeOrigin, now: () => performance.now(), measure: performance.measure.bind(performance) };
   const win = { fetch, performance: timers } as unknown as Win;
+  const navigate = vi.fn<Host["navigate"]>();
   const env = createEnvironment(
     win,
-    { fetchText: () => "", importModule: async () => undefined, ...host },
+    { fetchText: () => "", importModule: async () => undefined, navigate, cookies: () => "", setCookie() {}, ...host },
     `<!DOCTYPE html><html><head></head><body>${html}</body></html>`,
     url,
     "test-agent",
+    carried,
   );
-  return { win, env, document: win.document };
+  return { win, env, navigate, document: win.document };
 }
 
 export const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));

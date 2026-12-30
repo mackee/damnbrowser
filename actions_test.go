@@ -93,3 +93,16 @@ func TestActionErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestActionsComeAfterDueTimers(t *testing.T) {
+	url := serve(t, `<title>page</title><form action=/left><button>x</button></form><script>
+		setTimeout(() => setTimeout(() => {
+			document.querySelector("form").onsubmit = () => { document.title = "handled"; return false; };
+		}));</script>`, nil)
+	p := open(t, &damnbrowser.Browser{}, url+"/page")
+	do(t, p.Click("button"))
+	do(t, p.WaitIdle(50*time.Millisecond, 0))
+	if got := eval(t, p, "document.title"); got != "handled" {
+		t.Errorf("the title is %q, want handled", got)
+	}
+}

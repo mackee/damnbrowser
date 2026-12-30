@@ -74,9 +74,12 @@ export function createActions({ win, document }: Page, focus: Focus, forms: Form
     change();
     element.dispatchEvent(new win.InputEvent("input", init));
   };
-  /** Changes the control past the page's own accessors, which React uses to tell its changes from the user's. */
-  const edit = (control: Element, text: string, caret: number, inputType: string, data: string | null) => {
-    if (text === rawValue(control)) return;
+  /**
+   * Changes the control past the page's own accessors, which React uses to tell its changes from the user's.
+   * Text that replaces a selection counts as a change even if it is the same.
+   */
+  const edit = (control: Element, text: string, caret: number, inputType: string, data: string | null, replaces = false) => {
+    if (text === rawValue(control) && !replaces) return;
     input(control, inputType, data, () => {
       setValue(control, text);
       setCaret(control, caret, caret);
@@ -95,7 +98,7 @@ export function createActions({ win, document }: Page, focus: Focus, forms: Form
       const [start, end] = caretOf(element);
       const added = limit(element, text, value.length - (end - start));
       const inputType = text === "\n" ? "insertLineBreak" : "insertText";
-      edit(element, value.slice(0, start) + added + value.slice(end), start + added.length, inputType, text === "\n" ? null : added);
+      edit(element, value.slice(0, start) + added + value.slice(end), start + added.length, inputType, text === "\n" ? null : added, start !== end && added !== "");
     } else if (isEditingHost(element)) input(element, "insertText", text, () => element.append(text));
   };
   const erase = (element: Element, forward: boolean) => {

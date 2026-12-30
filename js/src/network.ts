@@ -1,3 +1,4 @@
+import { packMode, unwrap } from "./fetch.js";
 import { AbortController, Blob, clearTimeout, DOMException, Headers, Request, setTimeout, TextDecoder, URL } from "./intrinsics.js";
 import { Listeners } from "./listeners.js";
 import { define, type Page } from "./page.js";
@@ -11,7 +12,10 @@ export function installNetwork(page: Page): void {
   const native: typeof fetch = (input, init) => {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     if (!headers.has("User-Agent")) headers.set("User-Agent", userAgent);
-    return engineFetch(input, { ...init, headers });
+    const request = input instanceof Request ? input : undefined;
+    const mode = packMode(init?.redirect ?? request?.redirect, init?.credentials ?? request?.credentials);
+    const signal = init?.signal ?? request?.signal;
+    return engineFetch(input, { ...init, headers, redirect: mode }).then((response) => unwrap(response, signal));
   };
   define(win, "fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     // The engine does not know the page's URL, so relative URLs end here.
@@ -115,7 +119,7 @@ export function createXMLHttpRequest({ win, activity, baseURL }: Page, fetch: ty
     send(body?: BodyInit | null) {
       if (this.#readyState !== State.OPENED || this.#abort) throw invalidState("the request is not open");
       const abort = (this.#abort = new AbortController());
-      const init: RequestInit = { method: this.#method, headers: this.#requestHeaders, signal: abort.signal };
+      const init: RequestInit = { method: this.#method, headers: this.#requestHeaders, signal: abort.signal, credentials: this.withCredentials ? "include" : "same-origin" };
       if (body != null && !NULL_BODY.test(this.#method)) init.body = body;
       this.#progress("loadstart");
       if (this.#abort === abort) void activity.track(this.#run(abort, init));

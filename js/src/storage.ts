@@ -55,9 +55,14 @@ for (const name of ["length", "key", "getItem", "setItem", "removeItem", "clear"
 Object.defineProperty(StorageInterface, "name", { value: "Storage" });
 Object.defineProperty(StorageInterface.prototype, Symbol.toStringTag, { value: "Storage", configurable: true });
 
+export type Items = readonly (readonly [key: string, value: string])[];
+
+export const itemsOf = (storage: Storage): Items => [...dataOf(storage).items];
+
 /** A Storage, whose items are also its properties (localStorage.key). */
-export function createStorage(): Storage {
+export function createStorage(items: Items = []): Storage {
   const data = new Data();
+  for (const [key, value] of items) data.set(key, value);
   const storage = new Proxy(Object.create(StorageInterface.prototype) as object, {
     // Members of the prototype hide items of the same name.
     get(target, key, receiver) {

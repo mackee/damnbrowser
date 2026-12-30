@@ -279,3 +279,21 @@ test("requests carry the user agent and keep their own headers", async () => {
   xhr.send();
   expect(sent()).toEqual({ c: "3", "user-agent": "test-agent" });
 });
+
+test("credentials and redirects go along with the request", async () => {
+  const fetch = respond("");
+  const { win } = openPage("", { fetch });
+  const modes = () => fetch.mock.lastCall![1]!.redirect;
+  await win.fetch("/a");
+  expect(modes()).toBe("follow same-origin");
+  await win.fetch("/a", { credentials: "include", redirect: "manual" });
+  expect(modes()).toBe("manual include");
+  await win.fetch(new Request("https://example.com/", { credentials: "omit", redirect: "error" }));
+  expect(modes()).toBe("error omit");
+  await win.fetch(new Request("https://example.com/", { credentials: "omit" }), { credentials: "include" });
+  expect(modes()).toBe("follow include");
+  await request(fetch);
+  expect(modes()).toBe("follow same-origin");
+  await request(fetch, (x) => { x.withCredentials = true; });
+  expect(modes()).toBe("follow include");
+});

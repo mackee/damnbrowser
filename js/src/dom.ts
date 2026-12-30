@@ -14,6 +14,14 @@ export function installDOM({ win, document }: Page): void {
   installStylePriority(document);
   installEventDefaults(win);
   installCustomElementChecks(win);
+  define(document, "implementation", {
+    hasFeature: () => true,
+    createHTMLDocument(title?: string) {
+      const created = new win.DOMParser().parseFromString("<!DOCTYPE html><html><head></head><body></body></html>", "text/html");
+      if (title !== undefined) created.head.append(Object.assign(created.createElement("title"), { textContent: String(title) }));
+      return created;
+    },
+  });
   define(document, "getElementsByName", (name: string) =>
     [...document.querySelectorAll("[name]")].filter((element) => element.getAttribute("name") === String(name)));
 }

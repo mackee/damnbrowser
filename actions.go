@@ -10,12 +10,12 @@ import (
 var actionWait = 15 * time.Second
 
 // Click clicks the first element that matches the CSS selector, with the
-// pointer and mouse events of a real click. It follows links within the page,
-// toggles checkboxes and submits forms as a browser does.
+// pointer and mouse events of a real click. It follows links, toggles checkboxes
+// and submits forms as a browser does.
 //
 // Like all actions it waits up to 15s for an element that is there and not
 // disabled, and does not wait for what the page does in response; use WaitIdle
-// or WaitFor for that. As there is no layout, it also clicks elements that are
+// or WaitFor for that, also when the page goes to another document. As there is no layout, it also clicks elements that are
 // hidden or covered.
 func (p *Page) Click(selector string) error { return p.act("click", selector) }
 
@@ -41,9 +41,16 @@ func (p *Page) act(action, selector string, args ...string) error {
 		return err
 	}
 	var obstacle string
+	started := false
 	done, err := p.drive(20*time.Millisecond, actionWait, func() (bool, error) {
+		// Libraries such as jQuery add their listeners in a timer after the page
+		// has loaded, so timers that are due come first.
+		if !started {
+			started = true
+			return false, nil
+		}
 		var err error
-		obstacle, err = p.eval(fmt.Sprintf("__browser.actions.%s(...%s)", action, list))
+		obstacle, err = p.doc.eval(fmt.Sprintf("__browser.actions.%s(...%s)", action, list))
 		return obstacle == "" && err == nil, err
 	})
 	if err == nil && !done {

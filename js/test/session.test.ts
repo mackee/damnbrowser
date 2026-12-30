@@ -73,3 +73,14 @@ test("only a URL with another or the same fragment stays in the document", async
     expect(isFragmentNavigation(`${a}#${x}`, `${b}#${y}`)).toBe(a === b);
   }));
 });
+
+test("entries of other documents", () => {
+  const entries = ["a", "b", "c"].map((name) => ({ state: name, href: `https://example.com/${name}` }));
+  const session = new Session("https://example.com/", { entries, index: 1, before: 2, after: 2 });
+  expect([session.length, session.state, session.href]).toEqual([7, "b", "https://example.com/b"]);
+  expect([-4, -3, -2, -1, 0, 1, 2, 3, 4].map((delta) => session.beyond(delta))).toEqual([0, -2, -1, 0, 0, 0, 1, 2, 0]);
+  expect(session.visit).toEqual({ entries, index: 1, before: 2, after: 2 });
+  session.push("d", "https://example.com/d");
+  expect([session.length, session.beyond(1), session.beyond(-3)]).toEqual([5, 0, -1]);
+  expect(session.visit).toMatchObject({ index: 2, before: 2, after: 0 });
+});

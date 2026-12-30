@@ -1,0 +1,335 @@
+package damnbrowser
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	spidermonkey "github.com/goccy/go-spidermonkey"
+)
+
+// maxRedirects is the limit of the Fetch standard.
+const maxRedirects = 20
+
+// use says what a request is for, which decides about its cookies.
+type use int
+
+const (
+	navigating use = iota // loads a document
+	including             // fetch with credentials: "include"
+	matching              // fetch with credentials: "same-origin", or loads a script
+	omitting              // fetch with credentials: "omit"
+)
+
+// sender is the document that makes a request.
+type sender struct {
+	use use
+	// page is the URL of the document, or nil if the user opens a URL.
+	page *url.URL
+	// quiet leaves out the Referer.
+	quiet bool
+}
+
+type senderKey struct{}
+
+// trusts reports whether a request to u may carry and set cookies. The
+// same-origin policy is not enforced, so a page could read whatever another
+// site shows to a user who is logged in there. Its cookies are therefore only
+// used when the user agent as a whole goes to that site.
+func (s sender) trusts(u *url.URL) bool {
+	switch s.use {
+	case navigating:
+		return true
+	case including:
+		return sameSite(s.page, u)
+	case matching:
+		return sameOrigin(s.page, u)
+	default:
+		return false
+	}
+}
+
+// sends reports whether a request carries the cookie, if it is for this URL.
+func (s sender) sends(k cookie, req *http.Request) bool {
+	if !s.trusts(req.URL) {
+		return false
+	}
+	if s.use != navigating || s.page == nil || sameSite(s.page, req.URL) || k.sameSite == http.SameSiteNoneMode {
+		return true
+	}
+	return k.sameSite != http.SameSiteStrictMode && isSafe(req.Method)
+}
+
+func isSafe(method string) bool { return method == http.MethodGet || method == http.MethodHead }
+
+// referrer returns the Referer for a request to u by the default policy of
+// browsers, strict-origin-when-cross-origin.
+func (s sender) referrer(u *url.URL) string {
+	switch {
+	case s.page == nil || s.quiet || s.page.Scheme == "https" && u.Scheme != "https":
+		return ""
+	case sameOrigin(s.page, u):
+		r := *s.page
+		r.User, r.Fragment, r.RawFragment = nil, "", ""
+		return r.String()
+	default:
+		return origin(s.page) + "/"
+	}
+}
+
+func origin(u *url.URL) string { return u.Scheme + "://" + u.Host }
+
+// transport adds what a browser adds to each request of a redirect chain, and
+// keeps the cookies of each response.
+type transport struct {
+	base    http.RoundTripper
+	cookies *cookies
+}
+
+func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s := req.Context().Value(senderKey{}).(sender)
+	req = req.Clone(req.Context())
+	set := func(name, value string) {
+		req.Header.Del(name)
+		if value != "" {
+			req.Header.Set(name, value)
+		}
+	}
+	set("Cookie", cookieHeader(t.cookies.at(req.URL), func(k cookie) bool { return s.sends(k, req) }))
+	set("Referer", s.referrer(req.URL))
+	set("Origin", "")
+	fetching := s.use == including || s.use == matching || s.use == omitting
+	if s.page != nil && (!isSafe(req.Method) || fetching && !sameOrigin(s.page, req.URL)) {
+		set("Origin", origin(s.page))
+	}
+	res, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if s.trusts(req.URL) {
+		for _, line := range res.Header.Values("Set-Cookie") {
+			t.cookies.store(req.URL, line)
+		}
+		if s.use == including && !sameOrigin(s.page, req.URL) && !shares(res, origin(s.page)) {
+			res.Body.Close()
+			return nil, fmt.Errorf("%s does not let %s read responses with credentials", origin(req.URL), origin(s.page))
+		}
+	}
+	return res, nil
+}
+
+// shares reports whether the server lets origin read the response although the
+// request had cookies.
+func shares(res *http.Response, origin string) bool {
+	return res.Header.Get("Access-Control-Allow-Origin") == origin && res.Header.Get("Access-Control-Allow-Credentials") == "true"
+}
+
+// follow is the CheckRedirect of the pages' client.
+func follow(req *http.Request, via []*http.Request) error {
+	if len(via) > maxRedirects {
+		return errors.New("too many redirects")
+	}
+	// The client copies the headers of the first request to each one, so a chain
+	// that has left the origin once must lose this every time.
+	for _, r := range append(via[1:len(via):len(via)], req) {
+		if !sameOrigin(via[0].URL, r.URL) {
+			req.Header.Del("Authorization")
+		}
+	}
+	return nil
+}
+
+// do sends a request on behalf of s.
+func (p *Page) do(ctx context.Context, s sender, client *http.Client, req *http.Request) (*http.Response, error) {
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", p.agent)
+	}
+	return client.Do(req.WithContext(context.WithValue(ctx, senderKey{}, s)))
+}
+
+// get loads u for s and reads the body.
+func (p *Page) get(s sender, u string) ([]byte, *http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return p.read(s, req)
+}
+
+func (p *Page) read(s sender, req *http.Request) ([]byte, *http.Response, error) {
+	res, err := p.do(p.ctx, s, p.client, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(body)) > maxBody {
+		return nil, nil, fmt.Errorf("get %s: body exceeds %d bytes", req.URL, maxBody)
+	}
+	return body, res, nil
+}
+
+// exchange is a fetch by the page. Only the goroutine that runs the page uses
+// its fields.
+type exchange struct {
+	cancel context.CancelFunc
+	body   io.ReadCloser
+	size   int64
+}
+
+// end releases an exchange that has finished or that the page aborts.
+func (d *document) end(id string) {
+	if x := d.exchanges[id]; x != nil {
+		x.cancel()
+		if x.body != nil {
+			x.body.Close()
+		}
+		delete(d.exchanges, id)
+	}
+}
+
+// later runs work outside the goroutine of the page. Then it calls the page's
+// callback with the error, or null, and the value that work's result returns.
+func (d *document) later(callback *spidermonkey.Object, work func() func() (spidermonkey.Value, error)) {
+	loop := d.web.Loop()
+	loop.AddPending()
+	go func() {
+		result := work()
+		loop.Post(func() error {
+			defer loop.DonePending()
+			defer callback.Free()
+			value, err := result()
+			if err != nil {
+				_, err = callback.Call(spidermonkey.ValueOf(err.Error()))
+				return err
+			}
+			_, err = callback.Call(spidermonkey.Null(), value)
+			if o, ok := value.(*spidermonkey.Object); ok {
+				o.Free()
+			}
+			return err
+		})
+	}()
+}
+
+// request is what js/src/fetch.ts passes for a fetch.
+type request struct {
+	ID          string      `json:"id"`
+	Method      string      `json:"method"`
+	URL         string      `json:"url"`
+	From        string      `json:"from"`
+	Headers     [][2]string `json:"headers"`
+	Redirect    string      `json:"redirect"`
+	Credentials string      `json:"credentials"`
+}
+
+// send starts a fetch. The callback gets the head of the response as JSON.
+func (d *document) send(args []spidermonkey.Value) error {
+	var r request
+	if err := json.Unmarshal([]byte(args[0].String()), &r); err != nil {
+		return err
+	}
+	var body io.Reader
+	if o := args[1].Object(); o != nil {
+		b, err := o.Bytes()
+		if err != nil {
+			return err
+		}
+		body = strings.NewReader(string(b))
+	}
+	req, err := http.NewRequest(r.Method, r.URL, body)
+	if err != nil {
+		return err
+	}
+	for _, h := range r.Headers {
+		req.Header.Add(h[0], h[1])
+	}
+	s := sender{page: d.location(r.From)}
+	switch r.Credentials {
+	case "include":
+		s.use = including
+	case "omit":
+		s.use = omitting
+	default:
+		s.use = matching
+	}
+	client := *d.page.client
+	switch r.Redirect {
+	case "manual":
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	case "error":
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("redirects are not allowed") }
+	}
+	ctx, cancel := context.WithCancel(d.ctx)
+	x := &exchange{cancel: cancel}
+	d.exchanges[r.ID] = x
+	d.later(args[2].Object(), func() func() (spidermonkey.Value, error) {
+		res, err := d.page.do(ctx, s, &client, req)
+		return func() (spidermonkey.Value, error) {
+			if err != nil {
+				d.end(r.ID)
+				return nil, err
+			}
+			if ctx.Err() != nil {
+				res.Body.Close()
+				return nil, ctx.Err()
+			}
+			x.body = res.Body
+			headers := [][2]string{}
+			for name, values := range res.Header {
+				// Browsers hide these from scripts.
+				if name == "Set-Cookie" || name == "Set-Cookie2" {
+					continue
+				}
+				for _, v := range values {
+					headers = append(headers, [2]string{name, v})
+				}
+			}
+			head, err := json.Marshal(map[string]any{
+				"url": res.Request.URL.String(), "status": res.StatusCode, "statusText": http.StatusText(res.StatusCode),
+				"redirected": res.Request.Response != nil, "headers": headers,
+			})
+			return spidermonkey.ValueOf(string(head)), err
+		}
+	})
+	return nil
+}
+
+// receive reads the next part of a response. The callback gets its bytes, or
+// null at the end.
+func (d *document) receive(id string, callback *spidermonkey.Object) {
+	x := d.exchanges[id]
+	d.later(callback, func() func() (spidermonkey.Value, error) {
+		var (
+			n   int
+			err = errors.New("the response was aborted")
+			buf = make([]byte, 256<<10)
+		)
+		if x != nil {
+			for n, err = 0, error(nil); n == 0 && err == nil; {
+				n, err = x.body.Read(buf)
+			}
+		}
+		return func() (spidermonkey.Value, error) {
+			if n > 0 {
+				if x.size += int64(n); x.size <= maxBody {
+					return d.js.NewBytes(buf[:n])
+				}
+				err = fmt.Errorf("the response exceeds %d bytes", maxBody)
+			}
+			d.end(id)
+			if err == io.EOF {
+				return spidermonkey.Null(), nil
+			}
+			return nil, err
+		}
+	})
+}

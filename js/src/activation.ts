@@ -1,6 +1,6 @@
 // What clicks do to links, buttons, checkboxes, labels and details.
 import { address } from "./address.js";
-import { type Forms, formOf, isChecked, isCheckable, isControl, isDisabled, isSubmitter, isTextControl, labeledControl, rivals, setChecked, typeOf } from "./controls.js";
+import { type Forms, formOf, isChecked, isCheckable, isControl, isDisabled, isOwnWindow, isSubmitter, isTextControl, labeledControl, rivals, setChecked, typeOf } from "./controls.js";
 import type { Activation } from "./events.js";
 import { URL } from "./intrinsics.js";
 import type { Focus } from "./focus.js";
@@ -84,7 +84,7 @@ function follow({ win, baseURL }: Page, link: Element): void {
     return;
   }
   const target = link.getAttribute("target") ?? "";
-  if (link.hasAttribute("download") || !/^(|_self|_top|_parent)$/i.test(target)) {
+  if (link.hasAttribute("download") || !isOwnWindow(target)) {
     console.warn(`the link to ${address(href, baseURL())} was not followed: it opens another window or a file`);
     return;
   }

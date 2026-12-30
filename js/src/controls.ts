@@ -2,6 +2,7 @@
 // is kept apart from the attributes, which only hold the initial state.
 import { address } from "./address.js";
 import { DOMException, FormData as EngineFormData, URL, URLSearchParams } from "./intrinsics.js";
+import { leave } from "./navigation.js";
 import { define, type Page } from "./page.js";
 
 const values = new WeakMap<Element, string>();
@@ -204,6 +205,20 @@ function entriesOf(form: Element, submitter: Element | null): [string, string][]
     out.push([name, valueOf(control)]);
   }
   return out;
+}
+
+/** Whether a target attribute means the window of the page, which has no frames. */
+export const isOwnWindow = (target: string): boolean => /^(|_self|_top|_parent)$/i.test(target);
+
+function encodeForm(entries: [string, string][], enctype: string): { body: string; contentType: string } {
+  if (enctype === "text/plain") return { body: entries.map(([name, value]) => `${name}=${value}\r\n`).join(""), contentType: enctype };
+  if (enctype !== "multipart/form-data") {
+    return { body: String(new URLSearchParams(entries)), contentType: "application/x-www-form-urlencoded" };
+  }
+  const boundary = `----FormBoundary${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+  const escape = (name: string) => name.replace(/\r\n/g, "%0D%0A").replace(/"/g, "%22");
+  const parts = entries.map(([name, value]) => `--${boundary}\r\nContent-Disposition: form-data; name="${escape(name)}"\r\n\r\n${value}\r\n`);
+  return { body: `${parts.join("")}--${boundary}--\r\n`, contentType: `${enctype}; boundary=${boundary}` };
 }
 
 type Flag = "customError" | "valueMissing" | "typeMismatch" | "patternMismatch" | "rangeUnderflow" | "rangeOverflow";
@@ -461,14 +476,19 @@ export function installControls(page: Page): Forms {
   const submit = (form: Element, submitter: Element | null) => {
     const setting = (name: string) => submitter?.getAttribute(`form${name}`) ?? form.getAttribute(name) ?? "";
     const method = setting("method").toLowerCase();
-    if (method === "dialog") return;
+    if (method === "dialog" || !form.isConnected) return;
     const action = new URL(setting("action") || document.URL, page.baseURL());
-    if (method === "post") {
-      console.warn(`the form was not sent to ${address(action.href)}: loading another document is not supported`);
+    const target = setting("target");
+    if (!isOwnWindow(target)) {
+      console.warn(`the form was not sent to ${address(action.href)}: it opens another window`);
       return;
     }
-    action.search = String(new URLSearchParams(entriesOf(form, submitter)));
-    win.location.assign(action.href);
+    const entries = entriesOf(form, submitter).map((pair) => pair.map((text) => text.replace(/\r\n?|\n/g, "\r\n")) as [string, string]);
+    if (method === "post") leave(page, action.href, encodeForm(entries, setting("enctype").toLowerCase()));
+    else {
+      action.search = String(new URLSearchParams(entries));
+      leave(page, action.href);
+    }
   };
   const forms: Forms = {
     requestSubmit(form, submitter) {

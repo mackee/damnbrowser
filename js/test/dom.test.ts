@@ -222,3 +222,16 @@ test("IntersectionObserver reports after pending promise callbacks", async () =>
   await tick(5);
   expect(log).toEqual(["promise", "observer"]);
 });
+
+test("documents apart from the page", () => {
+  const { document } = openPage("<p>page</p>");
+  const { implementation } = document;
+  const plain = implementation.createHTMLDocument();
+  // jQuery decides with this whether it can parse HTML in such a document.
+  plain.body.innerHTML = "<form></form><form></form>";
+  expect(plain.documentElement.outerHTML).toBe("<html><head></head><body><form></form><form></form></body></html>");
+  expect(implementation.createHTMLDocument("a<b").querySelector("title")!.textContent).toBe("a<b");
+  expect(implementation.createHTMLDocument("").querySelectorAll("title").length).toBe(1);
+  expect(document.body.innerHTML).toBe("<p>page</p>");
+  expect(implementation.hasFeature()).toBe(true);
+});

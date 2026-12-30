@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -91,57 +90,30 @@ func (b *Browser) Open(ctx context.Context, url string) (*Page, error) {
 	return p, nil
 }
 
-func (b *Browser) open(ctx context.Context, pageURL string) (_ *Page, err error) {
-	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent}
-	defer func() {
-		if err != nil {
-			p.Close()
-		}
-	}()
+func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
+	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, storage: map[string]json.RawMessage{}, cookies: newCookies()}
 	if p.log == nil {
 		p.log = slog.New(slog.DiscardHandler)
 	}
 	if p.agent == "" {
 		p.agent = defaultUserAgent
 	}
-	allowed := func(ip string) bool { return b.AllowPrivateNetwork || isPublic(ip) }
 	dialer := &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			return err
 		}
-		if !allowed(host) {
+		if !b.AllowPrivateNetwork && !isPublic(host) {
 			return fmt.Errorf("connection to non-public address %s is not allowed", host)
 		}
 		return nil
 	}}
-	transport := &http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true}
-	p.client = &http.Client{Transport: transport}
-
-	source, finalURL, err := p.document(pageURL)
-	if err != nil {
-		return nil, err
+	p.client = &http.Client{
+		Transport:     &transport{&http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true}, p.cookies},
+		CheckRedirect: follow,
 	}
-
-	console := &logWriter{log: p.log}
-	js, err := spidermonkey.New(spidermonkey.Config{
-		MaxMemoryBytes: 1 << 30,
-		Stdout:         console,
-		Stderr:         console,
-		Resolve:        func(string) bool { return true },
-		Dial:           func(_, _, ip string, _ int) bool { return allowed(ip) },
-	})
-	if err != nil {
-		return nil, err
-	}
-	p.js = js
-	w, err := web.Install(js)
-	if err != nil {
-		return nil, err
-	}
-	p.web = w
-
-	if err := p.boot(source, finalURL); err != nil {
+	if err := p.visitURL(pageURL); err != nil {
+		p.Close()
 		return nil, err
 	}
 	return p, nil
@@ -191,99 +163,95 @@ var nonPublic = []netip.Prefix{
 	netip.MustParsePrefix("3fff::/20"),        // documentation
 }
 
-// Page is a loaded page. It is not safe for concurrent use.
+// Page is a loaded page, like a tab of a browser: it keeps its cookies, storage
+// and history when it goes to another document. It is not safe for concurrent
+// use.
 type Page struct {
+	ctx     context.Context
+	log     *slog.Logger
+	agent   string
+	client  *http.Client
+	cookies *cookies
+	// storage holds localStorage and sessionStorage by origin.
+	storage map[string]json.RawMessage
+	visits  []*visit
+	// current is the index of the visit that doc belongs to.
+	current int
+	doc     *document
+}
+
+// document is one document of a page, with an interpreter of its own.
+type document struct {
+	page   *Page
 	ctx    context.Context
-	log    *slog.Logger
-	agent  string
-	client *http.Client
+	cancel context.CancelFunc
+	url    *url.URL
 	status int
 	header http.Header
+	// next is where the document wants to go.
+	next *navigation
+	// scripts are those that have not run yet.
+	scripts []script
+	ready   bool
 	// base is the URL that import() in classic scripts is resolved against.
 	base    string
 	modules map[string]string
 	// moduleBytes is the size of modules.
 	moduleBytes int
+	exchanges   map[string]*exchange
 	js          *spidermonkey.JS
 	web         *web.Web
 }
 
 // Close releases the interpreter and the page's connections.
 func (p *Page) Close() {
-	if p.web != nil {
-		p.web.Close()
+	if p.doc != nil {
+		p.doc.close()
 	}
-	if p.js != nil {
-		p.js.Close()
+	p.client.CloseIdleConnections()
+}
+
+func (d *document) close() {
+	d.cancel()
+	if d.web != nil {
+		d.web.Close()
 	}
-	if p.client != nil {
-		p.client.CloseIdleConnections()
+	if d.js != nil {
+		d.js.Close()
 	}
 }
 
-// StatusCode returns the HTTP status of the page. Open succeeds whatever the
+// StatusCode returns the HTTP status of the current document. Open succeeds whatever the
 // status is, as in a browser.
-func (p *Page) StatusCode() int { return p.status }
+func (p *Page) StatusCode() int { return p.doc.status }
 
-// Header returns the header of the HTTP response that the page came with, after
+// Header returns the header of the HTTP response that the document came with, after
 // redirects.
-func (p *Page) Header() http.Header { return p.header }
+func (p *Page) Header() http.Header { return p.doc.header }
 
 // HTML returns the current document serialized as HTML.
-func (p *Page) HTML() (string, error) { return p.eval("__browser.html()") }
+func (p *Page) HTML() (string, error) { return p.doc.eval("__browser.html()") }
 
 // Eval runs src in the page and returns its value converted to a string.
-func (p *Page) Eval(src string) (string, error) { return p.eval(src) }
+func (p *Page) Eval(src string) (string, error) { return p.doc.eval(src) }
 
-func (p *Page) get(u string) (body []byte, res *http.Response, err error) {
-	req, err := http.NewRequestWithContext(p.ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	req.Header.Set("User-Agent", p.agent)
-	res, err = p.client.Do(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer res.Body.Close()
-	body, err = io.ReadAll(io.LimitReader(res.Body, maxBody+1))
-	if err != nil {
-		return nil, nil, err
-	}
-	if int64(len(body)) > maxBody {
-		return nil, nil, fmt.Errorf("get %s: body exceeds %d bytes", u, maxBody)
-	}
-	return body, res, nil
-}
-
-// document fetches the page and normalizes it with an HTML5 parser, because
-// linkedom does not supply the html, head and body tags a page leaves out.
-func (p *Page) document(u string) (source, finalURL string, err error) {
-	body, res, err := p.get(u)
-	if err != nil {
-		return "", "", err
-	}
-	p.status, p.header = res.StatusCode, res.Header
-	enc, _, _ := charset.DetermineEncoding(body, res.Header.Get("Content-Type"))
+// parseDocument normalizes a page with an HTML5 parser, because linkedom does
+// not supply the html, head and body tags a page leaves out.
+func parseDocument(body []byte, contentType string) (string, error) {
+	enc, _, _ := charset.DetermineEncoding(body, contentType)
 	doc, err := html.Parse(enc.NewDecoder().Reader(bytes.NewReader(body)))
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	var b strings.Builder
-	if err := html.Render(&b, doc); err != nil {
-		return "", "", err
-	}
-	final := *res.Request.URL
-	if final.Fragment == "" {
-		if orig, err := url.Parse(u); err == nil {
-			final.Fragment = orig.Fragment
-		}
-	}
-	return b.String(), final.String(), nil
+	err = html.Render(&b, doc)
+	return b.String(), err
 }
 
-func (p *Page) script(u string) (string, error) {
-	body, res, err := p.get(u)
+// script loads the source of a script. The page can get at it, so it is only
+// loaded with cookies from the page's own origin.
+func (d *document) script(u string) (string, error) {
+	body, res, err := d.page.get(sender{use: matching, page: d.url}, u)
 	if err != nil {
 		return "", err
 	}
@@ -293,8 +261,8 @@ func (p *Page) script(u string) (string, error) {
 	return string(body), nil
 }
 
-func (p *Page) eval(src string) (string, error) {
-	res, err := p.js.Eval(p.ctx, src)
+func (d *document) eval(src string) (string, error) {
+	res, err := d.js.Eval(d.ctx, src)
 	if err != nil {
 		return "", err
 	}
@@ -341,12 +309,12 @@ var hasDefault = regexp.MustCompile(`\bexport\s*default\b|\bas\s+default\b|\bexp
 // like /a.js or https://example.com/a.js, arrive as written; they get a module
 // that forwards to the one with the proper name, so that each URL is
 // instantiated once.
-func (p *Page) loadModule(specifier, referrer string) (string, error) {
+func (d *document) loadModule(specifier, referrer string) (string, error) {
 	u := moduleURL(specifier)
 	if moduleName(u) == specifier && strings.Contains(specifier, ":/") {
-		return p.moduleSource(u)
+		return d.moduleSource(u)
 	}
-	base := p.base
+	base := d.base
 	if referrer != "" {
 		base = moduleURL(referrer)
 		if !strings.Contains(specifier, "/") {
@@ -361,7 +329,7 @@ func (p *Page) loadModule(specifier, referrer string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	source, err := p.moduleSource(to.String())
+	source, err := d.moduleSource(to.String())
 	if err != nil {
 		return "", err
 	}
@@ -377,43 +345,72 @@ func (p *Page) loadModule(specifier, referrer string) (string, error) {
 }
 
 // moduleSource fetches the source of a module once.
-func (p *Page) moduleSource(u string) (string, error) {
-	if source, ok := p.modules[u]; ok {
+func (d *document) moduleSource(u string) (string, error) {
+	if source, ok := d.modules[u]; ok {
 		return source, nil
 	}
-	source, err := p.script(u)
+	source, err := d.script(u)
 	if err != nil {
 		return "", err
 	}
-	if p.modules == nil {
-		p.modules = map[string]string{}
+	if d.modules == nil {
+		d.modules = map[string]string{}
 	}
-	if p.moduleBytes += len(u) + len(source); p.moduleBytes > maxModules {
+	if d.moduleBytes += len(u) + len(source); d.moduleBytes > maxModules {
 		return "", fmt.Errorf("get %s: the modules of the page exceed %d bytes", u, maxModules)
 	}
-	p.modules[u] = source
+	d.modules[u] = source
 	return source, nil
 }
 
-func (p *Page) boot(source, pageURL string) error {
-	global := p.js.Global()
-	if err := global.DefineFunc("__browser_fetch", func(_ spidermonkey.Config, args []spidermonkey.Value) (spidermonkey.Value, error) {
-		code, err := p.script(args[0].String())
-		return spidermonkey.ValueOf(code), err
-	}); err != nil {
-		return err
+// boot builds the document. Its scripts run in resume.
+func (d *document) boot(source string, carried []byte) error {
+	global := d.js.Global()
+	undefined := spidermonkey.Undefined()
+	for name, fn := range map[string]func(args []spidermonkey.Value) (spidermonkey.Value, error){
+		"script": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			code, err := d.script(args[0].String())
+			return spidermonkey.ValueOf(code), err
+		},
+		"navigate": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			return undefined, d.navigate(args[0].String())
+		},
+		"cookies": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			return spidermonkey.ValueOf(d.page.cookies.forScript(d.location(args[0].String()))), nil
+		},
+		"setCookie": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			d.page.cookies.storeFromScript(d.location(args[1].String()), args[0].String())
+			return undefined, nil
+		},
+		"send": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			return undefined, d.send(args)
+		},
+		"receive": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			d.receive(args[0].String(), args[1].Object())
+			return undefined, nil
+		},
+		"end": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			d.end(args[0].String())
+			return undefined, nil
+		},
+	} {
+		if err := global.DefineFunc("__browser_"+name, func(_ spidermonkey.Config, args []spidermonkey.Value) (spidermonkey.Value, error) {
+			return fn(args)
+		}); err != nil {
+			return err
+		}
 	}
-	p.js.SetModuleLoader(func(_ spidermonkey.Config, specifier, referrer string) (string, error) {
-		return p.loadModule(specifier, referrer)
+	d.js.SetModuleLoader(func(_ spidermonkey.Config, specifier, referrer string) (string, error) {
+		return d.loadModule(specifier, referrer)
 	})
-	if _, err := p.eval(pageJS + "\n;0"); err != nil {
+	if _, err := d.eval(pageJS + "\n;0"); err != nil {
 		return fmt.Errorf("load page environment: %w", err)
 	}
-	args, err := json.Marshal([]string{source, pageURL, p.agent})
+	args, err := json.Marshal([]string{source, d.url.String(), d.page.agent})
 	if err != nil {
 		return err
 	}
-	list, err := p.eval("__browser_boot(..." + string(args) + ")")
+	list, err := d.eval(fmt.Sprintf("__browser_boot(...%s, %s)", args, carried))
 	if err != nil {
 		return fmt.Errorf("build document: %w", err)
 	}
@@ -421,40 +418,57 @@ func (p *Page) boot(source, pageURL string) error {
 	if err := json.Unmarshal([]byte(list), &scripts); err != nil {
 		return err
 	}
-	if p.base, err = p.eval("document.baseURI"); err != nil {
-		return err
-	}
 	// Parser-blocking scripts run first, then deferred ones and modules.
 	for _, late := range []bool{false, true} {
 		for _, s := range scripts {
-			if (s.Late || s.Module) != late {
-				continue
-			}
-			if err := p.run(s, pageURL); err != nil {
-				if p.ctx.Err() != nil || errors.Is(err, spidermonkey.ErrTerminated) {
-					return err
-				}
-				p.log.Warn("page script failed", "src", s.Src, "error", err)
+			if (s.Late || s.Module) == late {
+				d.scripts = append(d.scripts, s)
 			}
 		}
 	}
-	_, err = p.eval("__browser.ready()")
+	d.base, err = d.eval("document.baseURI")
 	return err
 }
 
-func (p *Page) run(s script, pageURL string) error {
+// resume runs the scripts that have not run yet, up to one that leaves the
+// document.
+func (d *document) resume() error {
+	for len(d.scripts) > 0 {
+		s := d.scripts[0]
+		d.scripts = d.scripts[1:]
+		if err := d.run(s); err != nil {
+			if d.ctx.Err() != nil || errors.Is(err, spidermonkey.ErrTerminated) {
+				return err
+			}
+			d.page.log.Warn("page script failed", "src", s.Src, "error", err)
+		}
+		if d.next != nil {
+			// The user never saw this document, so it is not worth going back to.
+			d.next.Replace = true
+			return nil
+		}
+	}
+	if d.ready {
+		return nil
+	}
+	d.ready = true
+	_, err := d.eval("__browser.ready()")
+	return err
+}
+
+func (d *document) run(s script) error {
 	name := s.Src
 	if name == "" {
-		name = fmt.Sprintf("%s#inline-%d", pageURL, s.Index)
+		name = fmt.Sprintf("%s#inline-%d", d.url, s.Index)
 	} else {
-		code, err := p.script(s.Src)
+		code, err := d.script(s.Src)
 		if err != nil {
 			return err
 		}
 		s.Code = code
 	}
 	if s.Module {
-		res, err := p.js.EvalModule(p.ctx, moduleName(name), s.Code)
+		res, err := d.js.EvalModule(d.ctx, moduleName(name), s.Code)
 		if err != nil {
 			return err
 		}
@@ -464,24 +478,31 @@ func (p *Page) run(s script, pageURL string) error {
 	if err != nil {
 		return err
 	}
-	_, err = p.eval(fmt.Sprintf("__browser.runScript(%d, ...%s)", s.Index, args))
+	_, err = d.eval(fmt.Sprintf("__browser.runScript(%d, ...%s)", s.Index, args))
 	return err
 }
 
 // WaitIdle drives timers and requests until the DOM has stayed unchanged, with
 // no request in flight, for quiet. After maxWait it returns nil even if the
 // page is still busy. Zero means 500ms for quiet and 15s for maxWait.
+//
+// WaitIdle and WaitFor also load the document that a page goes to, for example
+// after a click on a link. If that fails they return the error, and the page
+// stays where it was.
 func (p *Page) WaitIdle(quiet, maxWait time.Duration) error {
 	quiet = orDefault(quiet, 500*time.Millisecond)
-	var last string
+	var (
+		last string
+		doc  *document
+	)
 	changed := time.Now()
 	_, err := p.drive(100*time.Millisecond, maxWait, func() (bool, error) {
-		state, err := p.eval("__browser.pending() + ':' + __browser.html()")
+		state, err := p.doc.eval("__browser.pending() + ':' + __browser.html()")
 		if err != nil {
 			return false, err
 		}
-		if state != last {
-			last, changed = state, time.Now()
+		if state != last || p.doc != doc {
+			last, doc, changed = state, p.doc, time.Now()
 		}
 		return strings.HasPrefix(state, "0:") && time.Since(changed) >= quiet, nil
 	})
@@ -492,7 +513,7 @@ func (p *Page) WaitIdle(quiet, maxWait time.Duration) error {
 // truthy, and reports whether that happened within maxWait. Zero means 15s.
 func (p *Page) WaitFor(expr string, maxWait time.Duration) (bool, error) {
 	return p.drive(10*time.Millisecond, maxWait, func() (bool, error) {
-		v, err := p.eval("!!(" + expr + "\n)")
+		v, err := p.doc.eval("!!(" + expr + "\n)")
 		return v == "true", err
 	})
 }
@@ -500,17 +521,17 @@ func (p *Page) WaitFor(expr string, maxWait time.Duration) (bool, error) {
 // drive runs the event loop until done, asked every poll, returns true.
 func (p *Page) drive(poll, maxWait time.Duration, done func() (bool, error)) (bool, error) {
 	maxWait = orDefault(maxWait, 15*time.Second)
-	// The heartbeat keeps the loop turning while the page has nothing to do.
-	if _, err := p.eval("globalThis.__browser_heartbeat ??= setInterval(() => {}, 10); 0"); err != nil {
-		return false, err
-	}
 	var (
 		start    = time.Now()
+		left     = maxNavigations
 		checked  time.Time
 		finished bool
 		doneErr  error
 	)
 	stop := func() bool {
+		if p.doc.next != nil {
+			return true
+		}
 		if time.Since(checked) < poll {
 			return false
 		}
@@ -519,18 +540,27 @@ func (p *Page) drive(poll, maxWait time.Duration, done func() (bool, error)) (bo
 		return finished || doneErr != nil || time.Since(start) >= maxWait
 	}
 	for {
-		err := p.web.Loop().RunUntil(p.ctx, stop)
+		if err := p.settle(&left); err != nil {
+			return false, err
+		}
+		// The heartbeat keeps the loop turning while the page has nothing to do.
+		if _, err := p.doc.eval("globalThis.__browser_heartbeat ??= setInterval(() => {}, 10); 0"); err != nil {
+			return false, err
+		}
+		err := p.doc.web.Loop().RunUntil(p.ctx, stop)
 		if doneErr != nil {
 			return false, doneErr
 		}
-		if err == nil {
+		if err == nil && (finished || p.doc.next == nil) {
 			return finished, nil
 		}
-		if p.ctx.Err() != nil || errors.Is(err, spidermonkey.ErrTerminated) {
-			return false, err
+		if err != nil {
+			if p.ctx.Err() != nil || errors.Is(err, spidermonkey.ErrTerminated) {
+				return false, err
+			}
+			// An exception in a page callback stops the loop but not the page.
+			p.log.Warn("page callback failed", "error", err)
 		}
-		// An exception in a page callback stops the loop but not the page.
-		p.log.Warn("page callback failed", "error", err)
 		if time.Since(start) >= maxWait {
 			return false, nil
 		}

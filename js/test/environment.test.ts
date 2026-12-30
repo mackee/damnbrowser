@@ -42,10 +42,11 @@ test("events carry what their constructor was given", () => {
 });
 
 test("cookies and storage", () => {
-  const { win, document } = openPage();
+  const setCookie = vi.fn();
+  const { win, document } = openPage("", { cookies: (href) => `at ${href}`, setCookie });
   document.cookie = "a=1; path=/";
-  document.cookie = "b=2";
-  expect(document.cookie).toBe("a=1; b=2");
+  expect(setCookie.mock.calls).toEqual([["a=1; path=/", document.URL]]);
+  expect(document.cookie).toBe(`at ${document.URL}`);
   win.localStorage.setItem("k", "v");
   expect(win.sessionStorage.getItem("k")).toBeNull();
 });
@@ -139,4 +140,28 @@ test("methods without effect exist", () => {
   expect(names.map((name) => (Reflect.get(win, name) as () => unknown)())).toEqual(names.map(() => null));
   expect(win.document.execCommand("copy")).toBe(false);
   expect(win.screen).toMatchObject({ width: 1280, height: 720, orientation: { type: "landscape-primary" } });
+});
+
+test("what one document leaves to the next", () => {
+  const { win, env } = openPage();
+  win.localStorage.setItem("length", "l");
+  win.sessionStorage.setItem("k", "v");
+  win.history.replaceState({ x: [1] }, "");
+  win.history.pushState(new Map(), "", "#b");
+  win.history.pushState(1n, "", "#c");
+  win.history.pushState(undefined, "", "#d");
+  win.history.back();
+  const events: string[] = [];
+  for (const type of ["unload", "pagehide", "beforeunload"]) win.addEventListener(type, () => events.push(type));
+  win.addEventListener("pagehide", () => win.localStorage.setItem("late", "1"));
+  const left = JSON.parse(env.leave());
+  expect(events).toEqual(["beforeunload", "pagehide", "unload"]);
+  const url = "https://example.com/dir/page?q=1";
+  expect(left).toEqual({
+    entries: [{ state: { x: [1] }, href: url }, { state: {}, href: `${url}#b` }, { state: null, href: `${url}#c` }, { state: null, href: `${url}#d` }],
+    index: 2, before: 0, after: 0, storage: [[["length", "l"], ["late", "1"]], [["k", "v"]]],
+  });
+  const next = openPage("", { carried: { ...left, before: 2, after: 1, referrer: "https://example.com/" } });
+  expect([next.win.location.hash, next.win.history.length, next.document.referrer]).toEqual(["#c", 7, "https://example.com/"]);
+  expect([next.win.localStorage.getItem("length"), next.win.localStorage.length, next.win.sessionStorage.getItem("k")]).toEqual(["l", 2, "v"]);
 });

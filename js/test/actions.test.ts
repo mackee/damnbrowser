@@ -146,7 +146,7 @@ test("links within the page", async () => {
 
 test("other links", () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const { click, win, $ } = watch("<a></a>");
+  const { click, win, navigate, $ } = watch("<a></a>");
   const { href } = win.location;
   const marks = (globalThis as unknown as { marks: unknown[] }).marks;
   marks.length = 0;
@@ -165,8 +165,9 @@ test("other links", () => {
   expect(warn).toHaveBeenCalledTimes(2);
   expect(win.location.href).toBe(href);
   follow({ href: "/new", target: "_self" });
-  expect(win.location.href).toBe("https://example.com/new");
-  expect(warn.mock.calls[2]![0]).toContain("https://example.com/new was not loaded");
+  expect(win.location.href).toBe(href);
+  expect(navigate.mock.calls).toEqual([[{ url: "https://example.com/new", from: href, replace: false }]]);
+  expect(warn).toHaveBeenCalledTimes(2);
   warn.mockRestore();
 });
 
@@ -214,6 +215,18 @@ test("editable elements", () => {
   press("#p", "!");
   expect([$("#p").textContent, log]).toEqual(["new!", ["input#p", "input#p"]]);
   expect(() => fill("#q", "a")).toThrow("cannot be filled");
+});
+
+test("typing the text that is selected moves the caret", () => {
+  const { press, fill, log, $ } = watch("<input id=i value=aab maxlength=3>", "input");
+  const input = $("#i");
+  input.setSelectionRange(1, 2);
+  press("#i", "a");
+  expect([input.value, input.selectionStart, input.selectionEnd, log.length]).toEqual(["aab", 2, 2, 1]);
+  press("#i", "a");
+  expect([input.selectionStart, log.length]).toEqual([2, 1]);
+  fill("#i", "aab");
+  expect(log.length).toBe(1);
 });
 
 test("typing edits the text at the caret", async () => {
@@ -499,12 +512,13 @@ test("where clicks and the focus go", () => {
 
 test("links with spaces and other schemes", () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const { click, win, $ } = watch("<a></a>");
+  const { click, win, navigate, $ } = watch("<a></a>");
   const follow = (href: string) => { $("a").setAttribute("href", href); click("a"); return win.location.href; };
   expect(follow("  #a ")).toMatch(/#a$/);
   expect(follow("#javascript:x")).toMatch(/#javascript:x$/);
-  expect(follow("http://other.example/")).toBe("http://other.example/");
-  for (const href of ["xhttp:a", "httpx:a"]) expect(follow(href)).toBe("http://other.example/");
+  follow("http://other.example/");
+  for (const href of ["xhttp:a", "httpx:a"]) follow(href);
+  expect(navigate.mock.calls.map(([to]) => to.url)).toEqual(["http://other.example/"]);
   $("a").setAttribute("target", "_blank");
   follow("/x");
   expect(warn.mock.lastCall![0]).toContain("/x was not followed");

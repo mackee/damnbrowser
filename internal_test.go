@@ -64,7 +64,7 @@ func TestModuleLimit(t *testing.T) {
 		path string
 		ok   bool
 	}{{"/a.js", true}, {"/a.js", true}, {"/b.js", true}, {"/c.js", false}} {
-		if _, err := p.moduleSource(srv.URL + tt.path); (err == nil) != tt.ok {
+		if _, err := p.doc.moduleSource(srv.URL + tt.path); (err == nil) != tt.ok {
 			t.Errorf("%s: got error %v", tt.path, err)
 		}
 	}

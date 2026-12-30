@@ -6,18 +6,18 @@ import { type Actions, createActions } from "./actions.js";
 import { createActivation, installClick } from "./activation.js";
 import { ELEMENT_CLASSES } from "./classes.js";
 import { type Forms, installControls } from "./controls.js";
-import { CookieJar } from "./cookies.js";
 import { installDOM } from "./dom.js";
 import { installEventClasses, installEvents } from "./events.js";
 import { Focus } from "./focus.js";
 import { installLinks } from "./links.js";
-import { installNavigation } from "./navigation.js";
+import { followRefresh, installNavigation } from "./navigation.js";
 import { installNetwork } from "./network.js";
 import { Activity, define, type Host, type Page, type Win } from "./page.js";
 import { report } from "./report.js";
 import { Scripts, type ScriptInfo } from "./scripts.js";
 import { installSelectors } from "./selectors.js";
-import { createStorage, StorageInterface } from "./storage.js";
+import type { Visit } from "./session.js";
+import { createStorage, type Items, itemsOf, StorageInterface } from "./storage.js";
 import { installTiming } from "./timing.js";
 
 const DOM_GLOBALS = [
@@ -40,10 +40,19 @@ export interface Environment {
   runScript(index: number, code: string, url: string): void;
   /** Fires the events that follow the scripts of the page. */
   ready(): void;
+  /** Says goodbye to the page and returns as JSON what the next document gets. */
+  leave(): string;
+}
+
+/** What a document gets from those before it. */
+export interface Carried extends Partial<Visit> {
+  /** The items of localStorage and sessionStorage. */
+  readonly storage?: readonly [local: Items, session: Items];
+  readonly referrer?: string;
 }
 
 /** Turns win, the engine's global object, into the window of a page. */
-export function createEnvironment(win: Win, host: Host, html: string, url: string, userAgent: string): Environment {
+export function createEnvironment(win: Win, host: Host, html: string, url: string, userAgent: string, carried: Carried = {}): Environment {
   const { window, document } = parseHTML(html) as unknown as { window: Record<string, unknown>; document: Document };
   installClasses(win, window);
   for (const name of ["window", "self", "top", "parent", "frames"]) define(win, name, win);
@@ -57,7 +66,7 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   let forms: Forms;
   let focus: Focus;
   installEvents(page, createActivation(page, { forms: () => forms, focus: () => focus }));
-  installNavigation(page, url);
+  const visit = installNavigation(page, url, carried, carried.referrer);
   installNetwork(page);
   installDOM(page);
   installLinks(page);
@@ -67,7 +76,10 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   installClick(page);
   const happens = installTiming(win);
   installWindow(win, userAgent);
-  installDocument(win, document);
+  const storages = (carried.storage ?? [[], []]).map(createStorage) as [Storage, Storage];
+  define(win, "localStorage", storages[0]);
+  define(win, "sessionStorage", storages[1]);
+  installDocument(page);
   const scripts = new Scripts(page);
 
   return {
@@ -90,8 +102,24 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
       happens("loadEventStart");
       win.dispatchEvent(new win.Event("load"));
       happens("loadEventEnd");
+      followRefresh(page);
+    },
+    leave() {
+      for (const type of ["beforeunload", "pagehide", "unload"]) report(() => win.dispatchEvent(new win.Event(type)));
+      const { entries, ...place } = visit();
+      const states = entries.map(({ state, href }) => ({ state: asJSON(state), href }));
+      return JSON.stringify({ ...place, entries: states, storage: storages.map(itemsOf) });
     },
   };
+}
+
+/** The state of a history entry as far as JSON can hold it. */
+function asJSON(state: unknown): unknown {
+  try {
+    return JSON.parse(JSON.stringify(state) ?? "null");
+  } catch {
+    return null;
+  }
 }
 
 function installClasses(win: Win, linkedom: Record<string, unknown>): void {
@@ -113,8 +141,6 @@ function installWindow(win: Win, userAgent: string): void {
     cookieEnabled: true, maxTouchPoints: 0, hardwareConcurrency: 4, sendBeacon: () => true, clipboard: {},
   });
   define(win, "Storage", StorageInterface);
-  define(win, "localStorage", createStorage());
-  define(win, "sessionStorage", createStorage());
   const [width, height] = [1280, 720];
   define(win, "screen", {
     width, height, availWidth: width, availHeight: height, colorDepth: 24,
@@ -150,12 +176,11 @@ function installWindow(win: Win, userAgent: string): void {
   define(win, "Image", function Image() { return win.document.createElement("img"); });
 }
 
-function installDocument(win: Win, document: Document): void {
-  const cookies = new CookieJar();
+function installDocument({ win, document, host }: Page): void {
   Object.defineProperty(document, "cookie", {
     configurable: true,
-    get: () => cookies.toString(),
-    set: (line: string) => cookies.set(String(line)),
+    get: () => host.cookies(document.URL),
+    set: (line: string) => host.setCookie(String(line), document.URL),
   });
   Object.defineProperty(document, "defaultView", { value: win, configurable: true });
   Object.defineProperty(document, "scrollingElement", { get: () => document.documentElement, configurable: true });

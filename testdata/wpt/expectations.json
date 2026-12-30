@@ -1209,19 +1209,21 @@
 	},
 	"dom/events/Event-dispatch-bubbles-false.html": {
 		"pass": [
+			"In DOMImplementation.createHTMLDocument()",
 			"In window.document with click event",
 			"In window.document with load event",
 			"In window.document.cloneNode(true)"
 		],
-		"fail": 2
+		"fail": 1
 	},
 	"dom/events/Event-dispatch-bubbles-true.html": {
 		"pass": [
+			"In DOMImplementation.createHTMLDocument()",
 			"In window.document with click event",
 			"In window.document with load event",
 			"In window.document.cloneNode(true)"
 		],
-		"fail": 2
+		"fail": 1
 	},
 	"dom/events/Event-dispatch-click.html": {
 		"pass": [
@@ -1878,6 +1880,7 @@
 		"pass": [
 			"Attr member must be removed: isId",
 			"Attr member must be removed: schemaTypeInfo",
+			"DOMImplementation.getFeature() must be removed.",
 			"Event should not have this constant: BLUR",
 			"Event should not have this constant: CHANGE",
 			"Event should not have this constant: CLICK",
@@ -1927,7 +1930,7 @@
 			"Window member must be removed: sidebar",
 			"document.load"
 		],
-		"fail": 30
+		"fail": 29
 	},
 	"dom/idlharness.any.html": {
 		"fail": 1
@@ -2282,16 +2285,157 @@
 		"fail": 1
 	},
 	"dom/nodes/DOMImplementation-createDocumentType.html": {
-		"fail": 1
+		"pass": [
+			"DOMImplementation.createDocumentType(qualifiedName, publicId, systemId)"
+		],
+		"fail": 81
 	},
 	"dom/nodes/DOMImplementation-createHTMLDocument.html": {
-		"fail": 13
+		"pass": [
+			"createHTMLDocument(): URL parsing"
+		],
+		"fail": 12
 	},
 	"dom/nodes/DOMImplementation-hasFeature.html": {
 		"pass": [
-			"DOMImplementation.hasFeature(feature, version)"
-		],
-		"fail": 136
+			"DOMImplementation.hasFeature(feature, version)",
+			"hasFeature(\" Core\", \"\")",
+			"hasFeature(\" Core\", null)",
+			"hasFeature(\" XML\", \"\")",
+			"hasFeature(\" XML\", null)",
+			"hasFeature(\"Co re\", \"\")",
+			"hasFeature(\"Co re\", null)",
+			"hasFeature(\"CoRe\", \"\")",
+			"hasFeature(\"CoRe\", null)",
+			"hasFeature(\"Coare\", \"\")",
+			"hasFeature(\"Coare\", null)",
+			"hasFeature(\"Core \", \"\")",
+			"hasFeature(\"Core \", null)",
+			"hasFeature(\"Core\")",
+			"hasFeature(\"Core\", \" \")",
+			"hasFeature(\"Core\", \" 1.0\")",
+			"hasFeature(\"Core\", \" 100.0\")",
+			"hasFeature(\"Core\", \" 2.0\")",
+			"hasFeature(\"Core\", \" 3.0\")",
+			"hasFeature(\"Core\", \"\")",
+			"hasFeature(\"Core\", \"1\")",
+			"hasFeature(\"Core\", \"1. 0\")",
+			"hasFeature(\"Core\", \"1.0 \")",
+			"hasFeature(\"Core\", \"1.0\")",
+			"hasFeature(\"Core\", \"1.0a\")",
+			"hasFeature(\"Core\", \"1.1\")",
+			"hasFeature(\"Core\", \"1.a0\")",
+			"hasFeature(\"Core\", \"100\")",
+			"hasFeature(\"Core\", \"100. 0\")",
+			"hasFeature(\"Core\", \"100.0 \")",
+			"hasFeature(\"Core\", \"100.0\")",
+			"hasFeature(\"Core\", \"100.0a\")",
+			"hasFeature(\"Core\", \"100.1\")",
+			"hasFeature(\"Core\", \"100.a0\")",
+			"hasFeature(\"Core\", \"2\")",
+			"hasFeature(\"Core\", \"2. 0\")",
+			"hasFeature(\"Core\", \"2.0 \")",
+			"hasFeature(\"Core\", \"2.0\")",
+			"hasFeature(\"Core\", \"2.0a\")",
+			"hasFeature(\"Core\", \"2.1\")",
+			"hasFeature(\"Core\", \"2.a0\")",
+			"hasFeature(\"Core\", \"3\")",
+			"hasFeature(\"Core\", \"3. 0\")",
+			"hasFeature(\"Core\", \"3.0 \")",
+			"hasFeature(\"Core\", \"3.0\")",
+			"hasFeature(\"Core\", \"3.0a\")",
+			"hasFeature(\"Core\", \"3.1\")",
+			"hasFeature(\"Core\", \"3.a0\")",
+			"hasFeature(\"Core\", \"a1.0\")",
+			"hasFeature(\"Core\", \"a100.0\")",
+			"hasFeature(\"Core\", \"a2.0\")",
+			"hasFeature(\"Core\", \"a3.0\")",
+			"hasFeature(\"Core\", 1)",
+			"hasFeature(\"Core\", 100)",
+			"hasFeature(\"Core\", 2)",
+			"hasFeature(\"Core\", 3)",
+			"hasFeature(\"Core\", null)",
+			"hasFeature(\"Core\", undefined)",
+			"hasFeature(\"Corea\", \"\")",
+			"hasFeature(\"Corea\", null)",
+			"hasFeature(\"This is filler text.\", \"\")",
+			"hasFeature(\"XM L\", \"\")",
+			"hasFeature(\"XM L\", null)",
+			"hasFeature(\"XML \", \"\")",
+			"hasFeature(\"XML \", null)",
+			"hasFeature(\"XML\")",
+			"hasFeature(\"XML\", \" \")",
+			"hasFeature(\"XML\", \" 1.0\")",
+			"hasFeature(\"XML\", \" 100.0\")",
+			"hasFeature(\"XML\", \" 2.0\")",
+			"hasFeature(\"XML\", \" 3.0\")",
+			"hasFeature(\"XML\", \"\")",
+			"hasFeature(\"XML\", \"1\")",
+			"hasFeature(\"XML\", \"1. 0\")",
+			"hasFeature(\"XML\", \"1.0 \")",
+			"hasFeature(\"XML\", \"1.0\")",
+			"hasFeature(\"XML\", \"1.0a\")",
+			"hasFeature(\"XML\", \"1.1\")",
+			"hasFeature(\"XML\", \"1.a0\")",
+			"hasFeature(\"XML\", \"100\")",
+			"hasFeature(\"XML\", \"100. 0\")",
+			"hasFeature(\"XML\", \"100.0 \")",
+			"hasFeature(\"XML\", \"100.0\")",
+			"hasFeature(\"XML\", \"100.0a\")",
+			"hasFeature(\"XML\", \"100.1\")",
+			"hasFeature(\"XML\", \"100.a0\")",
+			"hasFeature(\"XML\", \"2\")",
+			"hasFeature(\"XML\", \"2. 0\")",
+			"hasFeature(\"XML\", \"2.0 \")",
+			"hasFeature(\"XML\", \"2.0\")",
+			"hasFeature(\"XML\", \"2.0a\")",
+			"hasFeature(\"XML\", \"2.1\")",
+			"hasFeature(\"XML\", \"2.a0\")",
+			"hasFeature(\"XML\", \"3\")",
+			"hasFeature(\"XML\", \"3. 0\")",
+			"hasFeature(\"XML\", \"3.0 \")",
+			"hasFeature(\"XML\", \"3.0\")",
+			"hasFeature(\"XML\", \"3.0a\")",
+			"hasFeature(\"XML\", \"3.1\")",
+			"hasFeature(\"XML\", \"3.a0\")",
+			"hasFeature(\"XML\", \"a1.0\")",
+			"hasFeature(\"XML\", \"a100.0\")",
+			"hasFeature(\"XML\", \"a2.0\")",
+			"hasFeature(\"XML\", \"a3.0\")",
+			"hasFeature(\"XML\", 1)",
+			"hasFeature(\"XML\", 100)",
+			"hasFeature(\"XML\", 2)",
+			"hasFeature(\"XML\", 3)",
+			"hasFeature(\"XML\", null)",
+			"hasFeature(\"XML\", undefined)",
+			"hasFeature(\"XMLa\", \"\")",
+			"hasFeature(\"XMLa\", null)",
+			"hasFeature(\"XMaL\", \"\")",
+			"hasFeature(\"XMaL\", null)",
+			"hasFeature(\"XmL\", \"\")",
+			"hasFeature(\"XmL\", null)",
+			"hasFeature(\"aCore\", \"\")",
+			"hasFeature(\"aCore\", null)",
+			"hasFeature(\"aXML\", \"\")",
+			"hasFeature(\"aXML\", null)",
+			"hasFeature(\"core\", \"\")",
+			"hasFeature(\"core\", null)",
+			"hasFeature(\"http://www.w3.org/TR/SVG11/feature#Script\")",
+			"hasFeature(\"http://www.w3.org/TR/SVG11/feature#Script\", \"7.5\")",
+			"hasFeature(\"org.w3c.dom.svg\")",
+			"hasFeature(\"org.w3c.dom.svg\", \"\")",
+			"hasFeature(\"org.w3c.dom.svg\", \"1.0\")",
+			"hasFeature(\"org.w3c.dom.svg\", \"1.1\")",
+			"hasFeature(\"org.w3c.svg\")",
+			"hasFeature(\"org.w3c.svg\", \"\")",
+			"hasFeature(\"org.w3c.svg\", \"1.0\")",
+			"hasFeature(\"org.w3c.svg\", \"1.1\")",
+			"hasFeature(\"xml\", \"\")",
+			"hasFeature(\"xml\", null)",
+			"hasFeature()",
+			"hasFeature(null, \"\")",
+			"hasFeature(undefined, \"\")"
+		]
 	},
 	"dom/nodes/Document-adoptNode-DocumentFragment-with-host.window.html": {
 		"fail": 7
@@ -2470,10 +2614,19 @@
 		"fail": 11
 	},
 	"dom/nodes/Document-implementation.html": {
-		"fail": 2
+		"pass": [
+			"Getting implementation off different documents"
+		],
+		"fail": 1
 	},
 	"dom/nodes/Document-importNode.html": {
-		"fail": 7
+		"pass": [
+			"False 'deep' argument.",
+			"No 'deep' argument.",
+			"True 'deep' argument.",
+			"Undefined 'deep' argument."
+		],
+		"fail": 3
 	},
 	"dom/nodes/DocumentFragment-constructor.html": {
 		"fail": 2
@@ -3671,9 +3824,10 @@
 	},
 	"dom/nodes/Node-cloneNode-document-with-doctype.html": {
 		"pass": [
-			"Created with DOMParser"
+			"Created with DOMParser",
+			"Created with the createHTMLDocument"
 		],
-		"fail": 2
+		"fail": 1
 	},
 	"dom/nodes/Node-cloneNode-parser-created-names.html": {
 		"pass": [
@@ -3866,9 +4020,12 @@
 			"Replacing a node with its next sibling should work (4 children)",
 			"Replacing a node with itself should not move the node",
 			"Replacing an element with a DocumentFragment should allow a child of the DocumentFragment to be found by Id.",
+			"Replacing the document element with a DocumentFragment containing a single element and comments should work.",
+			"Replacing the document element with a DocumentFragment containing a single element should work.",
+			"Replacing the document element with a single element should work.",
 			"replaceChild should work in the presence of mutation events."
 		],
-		"fail": 23
+		"fail": 20
 	},
 	"dom/nodes/Node-textContent.html": {
 		"status": "ERROR"
@@ -5113,9 +5270,10 @@
 		"pass": [
 			"DOMParser's parseFromString() with text/html",
 			"DOMParser's parseFromString() with text/xml",
-			"This document has a tuple origin (prerequisite for the tests below)"
+			"This document has a tuple origin (prerequisite for the tests below)",
+			"createHTMLDocument()"
 		],
-		"fail": 4
+		"fail": 3
 	},
 	"domparsing/positional-html-into-script-safe.html": {
 		"fail": 91
@@ -5188,9 +5346,9 @@
 	},
 	"domparsing/svg-template.html": {
 		"pass": [
-			"document"
-		],
-		"fail": 1
+			"document",
+			"fragment"
+		]
 	},
 	"domparsing/unclosed-script-already-started.html": {
 		"fail": 4
@@ -5516,7 +5674,10 @@
 		"fail": 27
 	},
 	"html/dom/documents/dom-tree-accessors/Document.body.html": {
-		"fail": 26
+		"pass": [
+			"Body followed by frameset inside the html element"
+		],
+		"fail": 25
 	},
 	"html/dom/documents/dom-tree-accessors/Document.getElementsByClassName-null-undef.html": {
 		"fail": 1
@@ -5663,7 +5824,13 @@
 		"fail": 1
 	},
 	"html/dom/documents/dom-tree-accessors/document.title-07.html": {
-		"fail": 9
+		"pass": [
+			"Missing title argument",
+			"createHTMLDocument test 0: \"\",\"\",\"\"",
+			"createHTMLDocument test 1: null,\"null\",\"null\"",
+			"createHTMLDocument test 2: undefined,undefined,\"\""
+		],
+		"fail": 5
 	},
 	"html/dom/documents/dom-tree-accessors/document.title-08.html": {
 		"pass": [

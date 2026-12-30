@@ -45,6 +45,25 @@ found, err := p.WaitFor(`document.querySelector(".result")`, 0)
 
 `Click`, `Fill`, `Press` and `Select` take a CSS selector and act on the first match. They wait up to 15 seconds for an element that is there and enabled, and fire the events that a user would cause. They do not wait for what the page does in response, so follow them with `WaitIdle` or `WaitFor`.
 
+Links and forms can lead to other documents. `WaitIdle` and `WaitFor` load them, and the page keeps its cookies, `localStorage`, `sessionStorage` and history. This logs in and opens another URL as that user:
+
+```go
+if err := p.Fill("#password", password); err != nil {
+	return err
+}
+if err := p.Click("button[type=submit]"); err != nil {
+	return err
+}
+if err := p.WaitIdle(0, 0); err != nil {
+	return err
+}
+if err := p.Goto("https://example.com/orders"); err != nil {
+	return err
+}
+```
+
+Each `Open` starts without cookies.
+
 Error pages open like any other page. Check the status if you need to tell them apart, for example to slow down when a site asks for it:
 
 ```go
@@ -58,9 +77,11 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 ## Limitations
 
 - There is no layout. Elements have no size, and everything counts as visible. Pages that measure elements before they show content may come out incomplete, and actions also reach hidden elements.
-- Leaving the page, for example through a link or by assigning `location.href`, changes the URL but does not load the new document. Forms are only sent if the page does so itself: a plain POST form is not. The `Logger` receives a message in both cases.
+- Links and forms that open another window, and downloads, are not followed. The page stays where it is, and the `Logger` receives a message.
+- A page can go to another document up to 10 times during one call, as some pages reload themselves forever.
+- Going back in the history loads the document again, with a GET request even if it was the answer to a form.
 - `confirm()` and `prompt()` return as if the user had dismissed them. Files cannot be chosen, and there is no drag and drop.
-- Iframes are not loaded, and cookies are not sent with requests.
+- Iframes are not loaded.
 - `import()` in a classic script resolves relative paths against the page, not against the script.
 - A module that calls `import()` while it is still being evaluated cannot load a module that imports it back.
 
@@ -68,8 +89,9 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 
 - Pages cannot connect to loopback, link-local or private addresses unless you set `AllowPrivateNetwork`.
 - Always pass a context with a deadline. `WaitIdle` has a time limit, but a script in an endless loop runs until the context ends.
-- Each page has an interpreter of its own, limited to 1 GiB of memory. A page or script may be up to 64 MiB, and all modules of a page together up to 256 MiB.
-- The same-origin policy is not enforced. A page can read any public URL that your process can reach.
+- Each document has an interpreter of its own, limited to 1 GiB of memory. A page, script or response may be up to 64 MiB, and all modules of a document together up to 256 MiB.
+- The same-origin policy is not enforced. A page can read any public URL that your process can reach, but not as the user who is logged in there: requests by scripts only carry cookies to the site of the page, and scripts only see the answer of another origin there if it allows that with CORS headers. Links and forms from other sites respect `SameSite`.
+- There are no CORS preflight requests. A page can send any request to another origin of its own site, with cookies if it asks for them.
 
 ## How much of a page it reproduces
 
@@ -93,7 +115,9 @@ $ go run . -out out https://docsify.js.org/
 
 ## Layout of the repository
 
-- `damnbrowser.go` fetches pages, runs their scripts in order, resolves modules, decides when a page is idle, and blocks private addresses.
+- `damnbrowser.go` runs the scripts of a document in order, resolves modules, decides when a page is idle, and blocks private addresses.
+- `navigate.go` goes from one document to the next and keeps the history.
+- `network.go` makes all requests, and `cookies.go` keeps the cookies.
 - `actions.go` clicks, types and selects. What that does to the page is in `js/src`.
 - `js/src` is the page environment in TypeScript. It adds what [linkedom](https://github.com/WebReflection/linkedom), the DOM, lacks (location, history, XMLHttpRequest, observers and more) and corrects some of its behavior. `js/page.bundle.js` is the bundle that the package embeds.
 - `cmd/spacompare` is the comparison with Chrome, in a module of its own.
@@ -111,7 +135,7 @@ $ task audit     # known vulnerabilities, also in the bundled libraries
 $ task mutation  # mutation testing; takes several minutes
 ```
 
-- **Web Platform Tests** are the tests that browser vendors share. The suite runs the parts about the DOM, events, forms, focus, history, scripts, XMLHttpRequest and storage at a fixed commit, without the files that need iframes, WebDriver or the WPT server. About 38% of the subtests pass. `testdata/wpt/expectations.json` lists them, and the run fails when one stops passing or a new one passes. `task wpt:update` records the current results.
+- **Web Platform Tests** are the tests that browser vendors share. The suite runs the parts about the DOM, events, forms, focus, history, scripts, XMLHttpRequest and storage at a fixed commit, without the files that need iframes, WebDriver or the WPT server. About 39% of the subtests pass. `testdata/wpt/expectations.json` lists them, and the run fails when one stops passing or a new one passes. `task wpt:update` records the current results.
 - **Property-based tests** use fast-check and rapid.
 - **Mutation testing** uses Stryker, which fails below 90%, and gremlins.
 

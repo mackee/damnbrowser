@@ -1,13 +1,20 @@
 import { address } from "./address.js";
 import { DOMException, queueMicrotask, setTimeout, structuredClone, URL } from "./intrinsics.js";
-import { define, type Page } from "./page.js";
-import { isFragmentNavigation, Session } from "./session.js";
+import { define, type Navigation, type Page } from "./page.js";
+import { isFragmentNavigation, Session, type Visit } from "./session.js";
 
 const PARTS = ["pathname", "search", "hash", "host", "hostname", "port", "protocol"] as const;
 
-/** Installs location and history. Leaving the document only changes the URL. */
-export function installNavigation({ win, document, baseURL }: Page, href: string): void {
-  const session = new Session(href);
+/** Goes to another document, whatever its URL is. */
+export function leave({ win, host }: Page, url: string, request: Partial<Navigation> = {}): void {
+  if (/^https?:/i.test(url)) host.navigate({ url, from: win.location.href, ...request });
+  else console.warn(`${address(url)} was not loaded: only http and https URLs are`);
+}
+
+/** Installs location and history. Returns what the next document needs to know about the latter. */
+export function installNavigation(page: Page, href: string, visit?: Partial<Visit>, referrer = ""): () => Visit {
+  const { win, document, baseURL, host } = page;
+  const session = new Session(href, visit);
 
   const hashChange = (oldURL: string) => {
     if (new URL(oldURL).hash === new URL(session.href).hash) return;
@@ -16,15 +23,17 @@ export function installNavigation({ win, document, baseURL }: Page, href: string
   const popState = () => void win.dispatchEvent(Object.assign(new win.Event("popstate"), { state: session.state }));
   const navigate = (to: string, replace = false) => {
     const from = session.href;
+    if (!isFragmentNavigation(from, to)) {
+      leave(page, to, { replace: replace || from === to });
+      return;
+    }
     if (from === to) return;
     if (replace) session.replace(null, to);
     else session.push(null, to);
-    if (isFragmentNavigation(from, to)) {
-      queueMicrotask(() => {
-        popState();
-        hashChange(from);
-      });
-    } else console.warn(`${address(to)} was not loaded: leaving the page is not supported`);
+    queueMicrotask(() => {
+      popState();
+      hashChange(from);
+    });
   };
 
   const resolve = (url: string | URL) => {
@@ -34,7 +43,7 @@ export function installNavigation({ win, document, baseURL }: Page, href: string
   const location = {
     assign: (url: string | URL) => navigate(resolve(url)),
     replace: (url: string | URL) => navigate(resolve(url), true),
-    reload() {},
+    reload: () => leave(page, session.href, { reload: true }),
     toString: () => session.href,
   };
   Object.defineProperty(location, "href", { enumerable: true, get: () => session.href, set: location.assign });
@@ -53,7 +62,13 @@ export function installNavigation({ win, document, baseURL }: Page, href: string
 
   const go = (delta = 0) => {
     const from = session.href;
-    if (!delta || !session.traverse(delta)) return;
+    if (!delta) {
+      location.reload();
+      return;
+    }
+    const beyond = session.beyond(delta);
+    if (beyond) host.navigate({ delta: beyond, from });
+    if (!session.traverse(delta)) return;
     setTimeout(() => {
       popState();
       hashChange(from);
@@ -84,7 +99,21 @@ export function installNavigation({ win, document, baseURL }: Page, href: string
     URL: () => session.href,
     documentURI: () => session.href,
     baseURI: baseURL,
-    referrer: () => "",
+    referrer: () => referrer,
   };
   for (const [name, get] of Object.entries(properties)) Object.defineProperty(document, name, { get, configurable: true });
+  return () => session.visit;
+}
+
+/** Follows <meta http-equiv="refresh" content="5; url=next">. */
+export function followRefresh(page: Page): void {
+  for (const meta of page.document.querySelectorAll("meta[http-equiv][content]")) {
+    if (meta.getAttribute("http-equiv")!.toLowerCase() !== "refresh" || meta.closest("noscript")) continue;
+    const match = /^\s*(\d+)[\d.]*\s*(?:$|[;,\s]\s*(?:url\s*=\s*)?(?:"([^"]*)|'([^']*)|(.*)))/is.exec(meta.getAttribute("content")!);
+    if (!match) continue;
+    const to = (match[2] ?? match[3] ?? match[4] ?? "").trim();
+    if (!URL.canParse(to, page.baseURL())) continue;
+    setTimeout(() => leave(page, new URL(to || page.document.URL, page.baseURL()).href, { replace: true }), Number(match[1]) * 1000);
+    return;
+  }
 }
