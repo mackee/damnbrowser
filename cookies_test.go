@@ -198,6 +198,9 @@ func TestScriptsKeepHTTPOnlyCookies(t *testing.T) {
 	for _, tt := range []struct{ from, cookie, at, script string }{
 		{"https://www.example.com/", "sid=1; HttpOnly", "https://www.example.com/", "sid=2"},
 		{"https://www.example.com/", "sid=1; HttpOnly", "https://www.example.com/", "=sid=2"},
+		{"https://www.example.com/", "sid=1; HttpOnly", "https://www.example.com/", "=sid =2"},
+		{"https://www.example.com/", "sid=1; HttpOnly", "https://www.example.com/", "sid\t=2"},
+		{"https://www.example.com/", "sid=1; HttpOnly", "https://www.example.com/", "=sid\t=2"},
 		{"https://www.example.com/", "sid=1; HttpOnly; path=/admin", "https://www.example.com/admin", "sid=2; path=/admin"},
 		{"https://www.example.com/", "sid=1; HttpOnly; path=/admin", "https://www.example.com/admin/x", "sid=2; path=/admin/x"},
 		{"https://www.example.com/", "sid=1; HttpOnly; path=/admin", "https://www.example.com/admin", "sid=; path=/admin; max-age=0"},
@@ -236,12 +239,44 @@ func TestInsecureConnections(t *testing.T) {
 			t.Errorf("%s sets %s: got %q, want %q", tt.url, tt.line, got, tt.want)
 		}
 	}
+	// A cookie for the whole domain would reach the other hosts too.
+	for line, want := range map[string]string{
+		"s=2; domain=example.com": "s=1", "s=2; domain=.EXAMPLE.com; path=/a": "s=1", "=s =2; domain=example.com": "s=1",
+		"b=2; domain=example.com": "s=1; b=2", "s=2": "s=1",
+	} {
+		c := newCookies()
+		at := parseURL(t, "https://www.example.com/a")
+		c.store(at, "s=1; Secure; path=/")
+		c.store(parseURL(t, "http://api.example.com/"), line)
+		if got := c.forScript(at); got != want {
+			t.Errorf("another host sets %s: got %q, want %q", line, got, want)
+		}
+	}
 	for u, want := range map[string]bool{
 		"https://example.com": true, "http://example.com": false, "http://LOCALHOST:1": true, "http://a.localhost": true,
 		"http://127.0.0.1": true, "http://[::1]:1": true, "http://10.0.0.1": false, "http://notlocalhost": false,
 	} {
 		if got := isSecure(parseURL(t, u)); got != want {
 			t.Errorf("isSecure(%s) = %v", u, got)
+		}
+	}
+}
+
+func TestProtectedCookiesOfAddresses(t *testing.T) {
+	for _, host := range []string{"[::1]", "[::1]:8080", "[2001:db8::1]", "192.0.2.1", "192.0.2.1:8080", "localhost:8080"} {
+		c := newCookies()
+		u := parseURL(t, "https://"+host+"/")
+		c.store(u, "sid=1; HttpOnly")
+		c.storeFromScript(u, "sid=2")
+		if got := c.at(u); len(got) != 1 || got[0].value != "1" {
+			t.Errorf("a script on %s changed the cookies to %v", host, got)
+		}
+		c.store(u, "s=1; Secure")
+		if insecure := parseURL(t, "http://"+host+"/"); !isSecure(insecure) {
+			c.store(insecure, "s=2")
+			if got := c.forScript(u); got != "s=1" {
+				t.Errorf("an insecure connection to %s changed the cookies to %q", host, got)
+			}
 		}
 	}
 }

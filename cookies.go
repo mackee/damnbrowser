@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/publicsuffix"
@@ -21,7 +22,11 @@ const maxCookieAge = 400 * 24 * time.Hour
 // cookies keeps the cookies of a page. A jar of net/http does not tell whether
 // a cookie is HttpOnly, Secure or SameSite, so the values in it start with three
 // characters that do.
-type cookies struct{ jar *cookiejar.Jar }
+type cookies struct {
+	jar *cookiejar.Jar
+	// secure has the names of the hosts that have set Secure cookies.
+	secure sync.Map
+}
 
 type cookie struct {
 	name, value string
@@ -32,7 +37,7 @@ type cookie struct {
 
 func newCookies() *cookies {
 	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List}) // never fails
-	return &cookies{jar}
+	return &cookies{jar: jar}
 }
 
 // at returns the cookies for a URL.
@@ -58,6 +63,7 @@ func (c *cookies) store(u *url.URL, line string) {
 	}
 	if k.Secure {
 		flags[1] = 's'
+		c.secure.Store(strings.ToLower(u.Hostname()), true)
 	}
 	k.Value = string(flags) + strconv.Itoa(int(k.SameSite)) + k.Value
 	c.jar.SetCookies(u, []*http.Cookie{k})
@@ -79,7 +85,18 @@ func (c *cookies) storeFromScript(u *url.URL, line string) {
 // parent domain.
 func (c *cookies) covers(u *url.URL, k *http.Cookie, protected func(cookie) bool) bool {
 	name := cookie{name: k.Name, value: k.Value}.sentName()
-	for _, host := range []string{u.Hostname(), strings.TrimPrefix(k.Domain, ".")} {
+	domain := strings.ToLower(strings.TrimPrefix(k.Domain, "."))
+	hosts := []string{u.Host, domain}
+	if !isSecure(u) && domain != "" {
+		// The new cookie would also be sent to the other hosts of the domain.
+		c.secure.Range(func(host, _ any) bool {
+			if strings.HasSuffix(host.(string), "."+domain) {
+				hosts = append(hosts, host.(string))
+			}
+			return true
+		})
+	}
+	for _, host := range hosts {
 		for _, path := range []string{u.Path, k.Path} {
 			if host == "" || path != "" && path[0] != '/' {
 				continue
@@ -101,7 +118,7 @@ func (k cookie) sentName() string {
 		return k.name
 	}
 	name, _, _ := strings.Cut(k.value, "=")
-	return name
+	return strings.Trim(name, " \t") // like servers do
 }
 
 // isSecure reports whether browsers trust the connection to u. Like the jar,
