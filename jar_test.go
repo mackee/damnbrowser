@@ -294,3 +294,77 @@ func TestJarIsShared(t *testing.T) {
 		t.Errorf("a client sends %q, want %q", res.Request.Header.Get("Cookie"), want)
 	}
 }
+
+// A public suffix can lie below a name that is none. A cookie for that name
+// would reach other sites.
+func TestJarKeepsSitesApart(t *testing.T) {
+	jar, from := NewCookieJar(), parseURL(t, "https://a.s3.amazonaws.com/")
+	for _, domain := range []string{"amazonaws.com", "s3.amazonaws.com", "com"} {
+		jar.store(from, "bad=1; domain="+domain)
+	}
+	jar.store(from, "good=1; domain=a.s3.amazonaws.com")
+	data, err := json.Marshal(jar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := NewCookieJar()
+	if err := json.Unmarshal(data, loaded); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []*CookieJar{jar, loaded} {
+		for u, want := range map[string]string{
+			from.String(): "good=1", "https://x.a.s3.amazonaws.com/": "good=1", "https://b.s3.amazonaws.com/": "", "https://amazonaws.com/": "", "https://www.amazonaws.com/": "",
+		} {
+			if got := j.forScript(parseURL(t, u)); got != want {
+				t.Errorf("%s gets %q, want %q", u, got, want)
+			}
+		}
+	}
+}
+
+// Cookies without a name replace each other whatever their values are.
+func TestJarProtectsNamelessCookies(t *testing.T) {
+	u := parseURL(t, "https://example.com/")
+	for _, line := range []string{"other", "=a=1", "other; max-age=0"} {
+		jar := NewCookieJar()
+		jar.store(u, "token; HttpOnly; Secure")
+		jar.storeFromScript(u, line)
+		jar.store(parseURL(t, "http://example.com/"), line)
+		if got := jar.at(u); len(got) != 1 || got[0].value != "token" {
+			t.Errorf("%s changes the cookies to %v", line, got)
+		}
+	}
+}
+
+// Whatever cookies there are, saving and loading must not change who gets them.
+func TestSavingKeepsTheReach(t *testing.T) {
+	hosts := []string{
+		"amazonaws.com", "s3.amazonaws.com", "a.s3.amazonaws.com", "b.s3.amazonaws.com", "x.a.s3.amazonaws.com", "www.amazonaws.com",
+		"a.github.io", "github.io", "city.kawasaki.jp", "kawasaki.jp", "a.b.kawasaki.jp", "www.ck", "a.ck", "b.a.ck",
+	}
+	rapid.Check(t, func(t *rapid.T) {
+		jar := NewCookieJar()
+		host := rapid.SampledFrom(hosts)
+		for i := range rapid.IntRange(1, 6).Draw(t, "cookies") {
+			line := fmt.Sprintf("c%d=1", i)
+			if rapid.Bool().Draw(t, "has domain") {
+				line += "; domain=" + host.Draw(t, "domain")
+			}
+			jar.store(parseURL(t, "https://"+host.Draw(t, "host")+"/"), line)
+		}
+		data, err := json.Marshal(jar)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded := NewCookieJar()
+		if err := json.Unmarshal(data, loaded); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range hosts {
+			u := parseURL(t, "https://"+h+"/")
+			if got, want := loaded.forScript(u), jar.forScript(u); got != want {
+				t.Fatalf("%s gets %q after loading, %q before", h, got, want)
+			}
+		}
+	})
+}

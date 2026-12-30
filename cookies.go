@@ -279,9 +279,7 @@ func (j *CookieJar) set(u *url.URL, c *http.Cookie, script bool) {
 			return
 		}
 	}
-	i := slices.IndexFunc(list, func(old cookie) bool {
-		return old.name == k.name && old.domain == k.domain && old.path == k.path
-	})
+	i := slices.IndexFunc(list, k.replaces)
 	switch {
 	case i >= 0 && remove:
 		list = slices.Delete(list, i, i+1)
@@ -298,12 +296,17 @@ func (j *CookieJar) set(u *url.URL, c *http.Cookie, script bool) {
 	j.sites[site] = list
 }
 
+// replaces reports whether k takes the place of the old cookie in the jar.
+func (k cookie) replaces(old cookie) bool {
+	return old.name == k.name && old.domain == k.domain && old.path == k.path
+}
+
 // covers reports whether the new cookie k, which comes from the given host and
 // path, would replace the old one or be sent along with it under the same name.
 // The old one need not be visible there, as k can name another path and a
 // parent domain.
 func (k cookie) covers(old cookie, host, path string) bool {
-	return k.sentName() == old.sentName() &&
+	return k.replaces(old) || k.sentName() == old.sentName() &&
 		(within(path, old.path) || within(k.path, old.path)) &&
 		(old.reaches(host) || old.reaches(k.domain) || !k.hostOnly && isSubdomain(old.domain, k.domain))
 }
@@ -350,7 +353,9 @@ func cookieDomain(host, attribute string) (domain string, hostOnly bool) {
 		return host, true
 	case isPublicSuffix(domain):
 		return "", false
-	case domain != host && !isSubdomain(host, domain):
+	case domain != host && !isSubdomain(host, domain), siteOf(domain) != siteOf(host):
+		// The sites differ if a public suffix lies between the two names, such as
+		// s3.amazonaws.com between a.s3.amazonaws.com and amazonaws.com.
 		return "", false
 	}
 	return domain, false
