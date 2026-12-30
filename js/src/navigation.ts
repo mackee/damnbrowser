@@ -1,3 +1,4 @@
+import { address } from "./address.js";
 import { DOMException, queueMicrotask, setTimeout, structuredClone, URL } from "./intrinsics.js";
 import { define, type Page } from "./page.js";
 import { isFragmentNavigation, Session } from "./session.js";
@@ -23,7 +24,7 @@ export function installNavigation({ win, document, baseURL }: Page, href: string
         popState();
         hashChange(from);
       });
-    } else console.warn(`${to} was not loaded: leaving the page is not supported`);
+    } else console.warn(`${address(to)} was not loaded: leaving the page is not supported`);
   };
 
   const resolve = (url: string | URL) => {

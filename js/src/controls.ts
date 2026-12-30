@@ -1,5 +1,6 @@
 // The state and the properties of form controls. What a user or a script enters
 // is kept apart from the attributes, which only hold the initial state.
+import { address } from "./address.js";
 import { DOMException, FormData as EngineFormData, URL, URLSearchParams } from "./intrinsics.js";
 import { define, type Page } from "./page.js";
 
@@ -463,7 +464,7 @@ export function installControls(page: Page): Forms {
     if (method === "dialog") return;
     const action = new URL(setting("action") || document.URL, page.baseURL());
     if (method === "post") {
-      console.warn(`the form was not sent to ${action.href}: loading another document is not supported`);
+      console.warn(`the form was not sent to ${address(action.href)}: loading another document is not supported`);
       return;
     }
     action.search = String(new URLSearchParams(entriesOf(form, submitter)));
