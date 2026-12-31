@@ -12,6 +12,7 @@ export function installDOM({ win, document }: Page): void {
   installSetters(document);
   installTokenList(document);
   installStylePriority(document);
+  installCreateElement(document);
   installEventDefaults(win);
   installCustomElementChecks(win);
   define(document, "implementation", {
@@ -24,6 +25,22 @@ export function installDOM({ win, document }: Page): void {
   });
   define(document, "getElementsByName", (name: string) =>
     [...document.querySelectorAll("[name]")].filter((element) => element.getAttribute("name") === String(name)));
+}
+
+/** linkedom keeps the case of names. It also makes the elements of createElementNS, which must, with createElement. */
+function installCreateElement(document: Document): void {
+  const { createElement, createElementNS } = document;
+  let exact = false;
+  define(document, "createElement", (name: string, options?: ElementCreationOptions) =>
+    createElement.call(document, exact ? name : String(name).replace(/[A-Z]+/g, (letters) => letters.toLowerCase()), options));
+  define(document, "createElementNS", (namespace: string | null, name: string, options?: ElementCreationOptions) => {
+    exact = true;
+    try {
+      return createElementNS.call(document, namespace, name, options);
+    } finally {
+      exact = false;
+    }
+  });
 }
 
 /** linkedom lets listeners cancel events that cannot be canceled. */

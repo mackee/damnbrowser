@@ -21,8 +21,10 @@ export function installSnapshot({ win, document, baseURL }: Page, sheetOf: Retur
   const shadows = new WeakMap<Element, { root: ShadowRoot; mode: string }>();
   const { attachShadow } = win.Element.prototype;
   define(win.Element.prototype, "attachShadow", function (this: Element, init: ShadowRootInit) {
-    const root = attachShadow.call(this, init);
-    shadows.set(this, { root, mode: init.mode });
+    const mode = String(init.mode);
+    if (mode !== "open" && mode !== "closed") throw new TypeError(`invalid shadow root mode ${mode}`);
+    const root = attachShadow.call(this, { mode });
+    shadows.set(this, { root, mode });
     return root;
   });
 
@@ -63,18 +65,19 @@ export function installSnapshot({ win, document, baseURL }: Page, sheetOf: Retur
     const push = (items: Iterable<Node | string>) => { todo.push(...[...items].reverse()); };
 
     const write = (element: Element) => {
-      const name = element.localName;
+      // Parsers ignore case, and scripts run in SVG too.
+      const name = element.localName.toLowerCase();
       if (!TAG.test(name)) return push(element.childNodes);
       const isHTML = element.namespaceURI !== SVG;
-      if (isHTML && name === "script") {
+      if (name === "script") {
         out += "<script></script>";
         return;
       }
-      out += `<${name}`;
+      out += `<${element.localName}`;
       for (const [attribute, value] of attributesOf(element)) if (NAME.test(attribute)) out += ` ${attribute}="${escape(value)}"`;
       out += ">";
       if (isHTML && VOID.test(name)) return;
-      const end = `</${name}>`;
+      const end = `</${element.localName}>`;
       const shadow = shadows.get(element);
       if (shadow) push([`<template shadowrootmode="${shadow.mode}">`, ...shadow.root.childNodes, "</template>", ...element.childNodes, end]);
       else if (isHTML && name === "style") {

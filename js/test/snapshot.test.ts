@@ -31,6 +31,31 @@ test("elements that show nothing stay without content", () => {
     .toBe(page(`<script></script><noscript></noscript><template></template><iframe src="/x"></iframe>`));
 });
 
+test("empties scripts whatever their namespace and case", () => {
+  expect(snapshot(`<svg><script>1</script></svg>`, (document) => {
+    for (const element of [document.createElement("SCRIPT"), document.createElementNS("http://www.w3.org/1999/xhtml", "SCRIPT"), document.createElementNS("http://www.w3.org/2000/svg", "Script")]) {
+      element.setAttribute("src", "data:,1");
+      element.append("2");
+      document.body.append(element);
+    }
+  })).toBe(page(`<svg><script></script></svg>${"<script></script>".repeat(3)}`));
+});
+
+test("hides the password in an input created in upper case", () => {
+  expect(snapshot("", (document) => {
+    const input = document.createElement("INPUT") as HTMLInputElement;
+    input.type = "password";
+    input.value = "abc";
+    document.body.append(input);
+  })).toBe(page(`<input type="password" value="•••">`));
+});
+
+test.each(['open"><img src=x>', "", undefined])("rejects the shadow root mode %j", (mode) => {
+  snapshot("<div></div>", (document) => {
+    expect(() => document.querySelector("div")!.attachShadow({ mode: mode as ShadowRootMode })).toThrow(TypeError);
+  });
+});
+
 test("escapes styles in SVG, which parsers read as text", () => {
   expect(snapshot("<svg><style>a > b{}</style></svg>")).toBe(page("<svg><style>a &gt; b{}</style></svg>"));
 });

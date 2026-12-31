@@ -235,3 +235,10 @@ test("documents apart from the page", () => {
   expect(document.body.innerHTML).toBe("<p>page</p>");
   expect(implementation.hasFeature()).toBe(true);
 });
+
+test("createElement ignores the case of ASCII letters", () => {
+  const { document } = openPage();
+  expect(["DIV", "X-Ä", "é"].map((name) => document.createElement(name).localName)).toEqual(["div", "x-Ä", "é"]);
+  expect(document.createElementNS("urn:x", "Ab").localName).toBe("Ab");
+  expect(document.createElement("Ab").localName).toBe("ab");
+});

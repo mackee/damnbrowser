@@ -4482,6 +4482,8 @@
 	},
 	"dom/nodes/case.html": {
 		"pass": [
+			"createElement ABC",
+			"createElement Abc",
 			"createElement abc",
 			"createElement Ä",
 			"createElement ä",
@@ -4504,7 +4506,7 @@
 			"setAttribute Ä",
 			"setAttribute ä"
 		],
-		"fail": 264
+		"fail": 262
 	},
 	"dom/nodes/getElementById-namespaced-id.html": {
 		"fail": 4
@@ -7733,16 +7735,19 @@
 	},
 	"html/semantics/forms/form-submission-0/form-submit-invalid.html": {
 		"pass": [
+			"Form can be submitted when it contains invalid inputs and has novalidate attribute",
+			"Form can be submitted when it contains valid inputs",
 			"Form can't be submitted when it contains invalid inputs"
-		],
-		"fail": 2
+		]
 	},
 	"html/semantics/forms/form-submission-0/form-submitters.html": {
 		"pass": [
 			"Form is not submitted by other button types",
-			"Form is not submitted by other input types"
-		],
-		"fail": 3
+			"Form is not submitted by other input types",
+			"Form is submitted by image inputs",
+			"Form is submitted by submit buttons",
+			"Form is submitted by submit inputs"
+		]
 	},
 	"html/semantics/forms/form-submission-0/historical.window.html": {
 		"pass": [
@@ -7776,9 +7781,10 @@
 	},
 	"html/semantics/forms/form-submission-0/submit-event.html": {
 		"pass": [
+			"Clicking a submit button sets the submitter",
+			"Requesting submit with a submitter sets the submitter",
 			"Requesting submit without a submitter does not set the submitter"
-		],
-		"fail": 2
+		]
 	},
 	"html/semantics/forms/form-submission-0/text-plain.window.html": {
 		"status": "TIMEOUT"
