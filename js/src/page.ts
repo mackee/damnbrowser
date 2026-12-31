@@ -69,7 +69,7 @@ export class Activity {
 }
 
 /** Defines a global the way browsers do: page code may replace it. */
-export function define(target: object, name: string, value: unknown): void {
+export function define(target: object, name: PropertyKey, value: unknown): void {
   Object.defineProperty(target, name, { value, configurable: true, writable: true });
 }
 

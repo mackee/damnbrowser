@@ -43,3 +43,11 @@ test("links without a valid URL have no parts", () => {
   link.href = "http://[";
   expect([link.href, link.protocol, link.host]).toEqual(["http://[", ":", ""]);
 });
+
+test("the URL of a link element is resolved", () => {
+  const { document } = openPage();
+  const link = document.createElement("link");
+  expect(link.href).toBe("");
+  link.href = "a.css";
+  expect([link.href, link.getAttribute("href")]).toEqual(["https://example.com/dir/a.css", "a.css"]);
+});

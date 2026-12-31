@@ -82,6 +82,8 @@ if p.StatusCode() == http.StatusTooManyRequests {
 
 To turn the page into Markdown, pass the HTML to a library such as [go-readability](https://github.com/mackee/go-readability).
 
+To render or save what the page shows, use `Snapshot` instead of `HTML`. It returns HTML that looks the same without the scripts of the page: it includes the CSS rules that scripts inserted, what is entered in forms, and shadow trees.
+
 ## Limitations
 
 - There is no layout. Elements have no size, and everything counts as visible. Pages that measure elements before they show content may come out incomplete, and actions also reach hidden elements.
@@ -90,6 +92,7 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 - Going back in the history loads the document again, with a GET request even if it was the answer to a form.
 - `confirm()` and `prompt()` return as if the user had dismissed them. Files cannot be chosen, and there is no drag and drop.
 - Iframes are not loaded.
+- CSS files are not loaded. They are in `document.styleSheets`, but without rules. Constructed style sheets (`new CSSStyleSheet()`) are not supported.
 - Pages that share a `LocalStorage` see each other's changes, but get no `storage` events. `sessionStorage` and IndexedDB are not shared or saved.
 - `import()` in a classic script resolves relative paths against the page, not against the script.
 - A module that calls `import()` while it is still being evaluated cannot load a module that imports it back.

@@ -14,15 +14,16 @@ export function installLinks({ document, baseURL }: Page): void {
     const base = baseURL();
     return URL.canParse(href, base) ? new URL(href, base) : undefined;
   };
-  const proto = Object.getPrototypeOf(document.createElement("a")) as object;
-  const accessor = (name: string, get: (link: Element) => string, set: (link: Element, value: string) => void) => {
-    Object.defineProperty(proto, name, {
+  const accessor = (name: string, get: (link: Element) => string, set: (link: Element, value: string) => void, tag = "a") => {
+    Object.defineProperty(Object.getPrototypeOf(document.createElement(tag)), name, {
       configurable: true,
       get(this: Element) { return get(this); },
       set(this: Element, value: unknown) { set(this, String(value)); },
     });
   };
-  accessor("href", (link) => parse(link)?.href ?? link.getAttribute("href") ?? "", (link, value) => link.setAttribute("href", value));
+  for (const tag of ["a", "link"]) {
+    accessor("href", (link) => parse(link)?.href ?? link.getAttribute("href") ?? "", (link, value) => link.setAttribute("href", value), tag);
+  }
   accessor("origin", (link) => parse(link)?.origin ?? "", () => {});
   for (const part of PARTS) {
     accessor(part, (link) => parse(link)?.[part] ?? (part === "protocol" ? ":" : ""), (link, value) => {

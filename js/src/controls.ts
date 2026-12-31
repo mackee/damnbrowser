@@ -100,7 +100,7 @@ export function setChecked(input: Element, checked: boolean): void {
   checks.set(input, checked);
 }
 
-function selectOf(option: Element): HTMLSelectElement | null {
+export function selectOf(option: Element): HTMLSelectElement | null {
   const parent = option.parentElement?.localName === "optgroup" ? option.parentElement.parentElement : option.parentElement;
   return parent?.localName === "select" ? parent as HTMLSelectElement : null;
 }
@@ -110,7 +110,7 @@ const optionsOf = (select: Element): HTMLOptionElement[] => [...select.querySele
 /** Whether a user can pick several options. */
 const isMultiple = (select: Element): boolean => select.hasAttribute("multiple");
 
-function selectedOf(select: Element): HTMLOptionElement[] {
+export function selectedOf(select: Element): HTMLOptionElement[] {
   const options = optionsOf(select);
   const selected = options.filter((option) => selections.get(option) ?? option.hasAttribute("selected"));
   if (isMultiple(select)) return selected;

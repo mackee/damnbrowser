@@ -981,7 +981,10 @@
 		"status": "TIMEOUT"
 	},
 	"custom-elements/state/state-pseudo-class.html": {
-		"fail": 8
+		"pass": [
+			":state(foo) serialization"
+		],
+		"fail": 7
 	},
 	"custom-elements/throw-on-dynamic-markup-insertion-counter-construct.html": {
 		"status": "TIMEOUT"

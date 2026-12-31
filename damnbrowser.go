@@ -245,6 +245,16 @@ func (p *Page) Header() http.Header { return p.doc.header }
 // HTML returns the current document serialized as HTML.
 func (p *Page) HTML() (string, error) { return p.doc.eval("__browser.html()") }
 
+// Snapshot returns the current document as HTML that looks the same without its scripts,
+// for example to render or save it. Unlike HTML, it includes CSS rules that scripts
+// inserted, what is entered and selected in forms, and shadow trees. Scripts are left
+// empty, and passwords are replaced by dots. A base element makes relative URLs resolve
+// as in the page.
+//
+// The HTML is not safe to show in a browser if you do not trust the page: event handler
+// attributes are still there.
+func (p *Page) Snapshot() (string, error) { return p.doc.eval("__browser.snapshot()") }
+
 // Eval runs src in the page and returns its value converted to a string.
 func (p *Page) Eval(src string) (string, error) { return p.doc.eval(src) }
 

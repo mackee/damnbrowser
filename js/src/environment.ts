@@ -17,6 +17,8 @@ import { report } from "./report.js";
 import { Scripts, type ScriptInfo } from "./scripts.js";
 import { installSelectors } from "./selectors.js";
 import type { Visit } from "./session.js";
+import { installSheets } from "./sheets.js";
+import { installSnapshot } from "./snapshot.js";
 import { createStorage, type Entries, Items, SharedItems, StorageInterface } from "./storage.js";
 import { installTiming } from "./timing.js";
 
@@ -37,6 +39,8 @@ export interface Environment {
   /** Requests in flight. */
   pending(): number;
   html(): string;
+  /** The HTML that looks the same without scripts. */
+  snapshot(): string;
   runScript(index: number, code: string, url: string): void;
   /** Fires the events that follow the scripts of the page. */
   ready(): void;
@@ -69,6 +73,7 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   const visit = installNavigation(page, url, carried, carried.referrer);
   installNetwork(page);
   installDOM(page);
+  const snapshot = installSnapshot(page, installSheets(page));
   installLinks(page);
   forms = installControls(page);
   focus = new Focus(page);
@@ -86,7 +91,8 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
     scripts: scripts.list(),
     actions: createActions(page, focus, forms),
     pending: () => page.activity.pending,
-    html: () => document.documentElement.outerHTML,
+    html: () => withoutNUL(document.documentElement.outerHTML),
+    snapshot: () => withoutNUL(snapshot()),
     runScript: (index, code, src) => scripts.runParsed(index, code, src),
     ready() {
       const state = (value: DocumentReadyState) => {
@@ -112,6 +118,9 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
     },
   };
 }
+
+/** NUL would cut the string off on its way to Go. HTML cannot contain it anyway. */
+const withoutNUL = (html: string): string => html.replaceAll("\0", "\ufffd");
 
 /** The state of a history entry as far as JSON can hold it. */
 function asJSON(state: unknown): unknown {

@@ -259,3 +259,30 @@ func TestResponse(t *testing.T) {
 		t.Errorf("the error page shows %q", got)
 	}
 }
+
+func TestSnapshot(t *testing.T) {
+	url := handle(t, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!DOCTYPE html><title>t</title><link rel="stylesheet" href="a.css"><style></style><input><div></div><p></p>
+			<script>
+				const sheets = document.styleSheets;
+				document.querySelector("style").sheet.insertRule("p{color:red}");
+				document.querySelector("input").value = "milk";
+				document.querySelector("div").attachShadow({ mode: "open" }).innerHTML = "<b>shadow</b>";
+				document.querySelector("p").textContent = "a\0b, " + sheets.length + " sheets from " + sheets[0].href;
+			</script>`)
+	})
+	p := open(t, &damnbrowser.Browser{}, url+"/dir/")
+	got, err := p.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<!DOCTYPE html><html><head><base href="URL/dir/"><title>t</title><link rel="stylesheet" href="a.css"><style>p { color: red; }</style></head>` +
+		`<body><input value="milk"><div><template shadowrootmode="open"><b>shadow</b></template></div><p>a` + "\uFFFD" + `b, 2 sheets from URL/dir/a.css</p>` + "\n\t\t\t" + `<script></script></body></html>`
+	if want = strings.ReplaceAll(want, "URL", url); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	html, err := p.HTML()
+	if err != nil || !strings.HasSuffix(html, "</html>") {
+		t.Errorf("HTML is cut off: %q, %v", html, err)
+	}
+}
