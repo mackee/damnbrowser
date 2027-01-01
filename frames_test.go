@@ -414,3 +414,32 @@ func TestFrameMessageFlood(t *testing.T) {
 		t.Error("the lost messages were not reported")
 	}
 }
+
+// Page code can change what the environment sends to Go, so Go has to check it.
+func TestForgedNavigation(t *testing.T) {
+	const forge = `<script>
+		const stringify = JSON.stringify;
+		window.forge = (fields, url) => {
+			JSON.stringify = (v) => stringify(v && v.from ? { ...v, ...fields } : v);
+			try { location.href = url; return "sent"; } catch { return "refused"; } finally { JSON.stringify = stringify; }
+		};
+	</script>`
+	s := newSite(t)
+	posts := 0
+	s.page("/{$}", forge+`<iframe name="empty"></iframe><iframe id="boxed" sandbox="allow-scripts" src="/boxed"></iframe>`)
+	s.page("/boxed", forge)
+	s.mux.HandleFunc("POST /post", func(http.ResponseWriter, *http.Request) { posts++ })
+	p := s.open("/")
+	f := s.frame(p, "#boxed")
+
+	s.want(p, `forge({ target: "empty", reload: true }, "/boxed")`, "refused")
+	s.want(p, `forge({ target: "empty", delta: -1 }, "/boxed")`, "refused")
+	s.want(f, `forge({ body: "a=1", contentType: "text/plain" }, "/post")`, "refused")
+	if err := p.WaitIdle(50*time.Millisecond, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if posts != 0 {
+		t.Errorf("the sandboxed iframe sent %d forms", posts)
+	}
+	s.want(f, `typeof __browser_boot`, "undefined")
+}

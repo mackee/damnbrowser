@@ -480,10 +480,15 @@ func (d *document) boot(source string, carried []byte) error {
 			return d.frameCall(args)
 		},
 		"cookies": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			if d.opaque {
+				return spidermonkey.ValueOf(""), nil
+			}
 			return spidermonkey.ValueOf(d.page.cookies.forScript(d.location(args[0].String()), foreign)), nil
 		},
 		"setCookie": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
-			d.page.cookies.storeFromScript(d.location(args[1].String()), args[0].String(), foreign)
+			if !d.opaque {
+				d.page.cookies.storeFromScript(d.location(args[1].String()), args[0].String(), foreign)
+			}
 			return undefined, nil
 		},
 		"local": func(args []spidermonkey.Value) (spidermonkey.Value, error) {

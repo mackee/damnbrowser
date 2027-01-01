@@ -37,6 +37,8 @@ const host: Host = {
 
 /** Returns the page's scripts as JSON. */
 function boot(html: string, url: string, userAgent: string, carried: Carried): string {
+  // A page could make itself an environment without the limits of its iframe.
+  Reflect.deleteProperty(globalThis, "__browser_boot");
   const { fetch, abort } = createFetch(wire, () => location.href);
   Object.assign(globalThis, { __native_fetch: fetch, __native_fetch_abort: abort });
   globalThis.__browser = createEnvironment(globalThis as Win, carried.frame ? { ...host, frames } : host, html, url, userAgent, carried);

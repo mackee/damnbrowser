@@ -364,3 +364,21 @@ func TestFetch(t *testing.T) {
 		}
 	}
 }
+
+// pushState removes the later documents from the history while the page is on
+// its way to one of them.
+func TestHistoryEntryGone(t *testing.T) {
+	s := newSite(t)
+	s.page("/a", `<title>a</title>`)
+	s.page("/b", `<title>b</title>`)
+	p := s.open("/a")
+	s.eval(p, `void (location.href = "/b")`)
+	s.wait(p, `document.title === "b"`)
+	s.eval(p, `history.back()`)
+	s.wait(p, `document.title === "a"`)
+	s.eval(p, `history.forward(); history.pushState(null, "", "#new")`)
+	s.wait(p, `document.title === "a" && location.hash === "#new"`)
+	s.want(p, `history.length`, "2")
+	s.eval(p, `history.back()`)
+	s.wait(p, `document.title === "a" && location.hash === ""`)
+}

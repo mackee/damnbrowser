@@ -114,6 +114,13 @@ func (d *document) navigate(request string) (bool, error) {
 	if to == nil {
 		return false, nil
 	}
+	// Page code can get at the request, for example by replacing JSON.stringify.
+	if to != d.page && (nav.Reload || nav.Delta != 0) {
+		return false, errors.New("only the document itself can reload or go through its history")
+	}
+	if nav.Body != nil && d.denied.forms {
+		return false, errors.New("the sandbox of the iframe does not allow forms")
+	}
 	if to != d.page && !d.mayNavigate(to) {
 		d.page.log.Warn("page not left: an iframe may not do that", "to", address(nav.URL), "iframe", address(d.url.String()))
 		return true, nil
@@ -228,6 +235,10 @@ func (p *Page) install(t *trip, body []byte, res *http.Response) (bool, error) {
 
 	p.leave()
 	p.next = nil
+	if nav.Delta != 0 && t.target >= len(p.visits) {
+		p.log.Warn("page not left: the entry of the history no longer exists", "to", address(nav.URL))
+		return false, nil
+	}
 	switch {
 	case nav.Delta != 0:
 		p.current = t.target
