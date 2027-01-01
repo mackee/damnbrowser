@@ -213,24 +213,29 @@ func within(p, dir string) bool {
 	return ok && (rest == "" || rest[0] == '/' || strings.HasSuffix(dir, "/"))
 }
 
-// store applies a Set-Cookie line of a response from u.
-func (j *CookieJar) store(u *url.URL, line string) {
-	if k := parseCookie(line); k != nil {
+// forOthers reports whether the cookie is also for pages of other sites that show
+// its own in an iframe.
+func (k cookie) forOthers() bool { return k.sameSite == http.SameSiteNoneMode }
+
+// store applies a Set-Cookie line of a response from u. If that is shown in a
+// page of another site, only cookies for this purpose count.
+func (j *CookieJar) store(u *url.URL, line string, foreign bool) {
+	if k := parseCookie(line); k != nil && (!foreign || k.Secure && k.SameSite == http.SameSiteNoneMode) {
 		j.set(u, k, false)
 	}
 }
 
 // storeFromScript applies an assignment to document.cookie. Scripts cannot
 // touch cookies that are HttpOnly.
-func (j *CookieJar) storeFromScript(u *url.URL, line string) {
-	if k := parseCookie(line); k != nil && !k.HttpOnly {
+func (j *CookieJar) storeFromScript(u *url.URL, line string, foreign bool) {
+	if k := parseCookie(line); k != nil && !k.HttpOnly && (!foreign || k.Secure && k.SameSite == http.SameSiteNoneMode) {
 		j.set(u, k, true)
 	}
 }
 
 // forScript returns the value of document.cookie.
-func (j *CookieJar) forScript(u *url.URL) string {
-	return cookieHeader(j.at(u), func(k cookie) bool { return !k.httpOnly })
+func (j *CookieJar) forScript(u *url.URL, foreign bool) string {
+	return cookieHeader(j.at(u), func(k cookie) bool { return !k.httpOnly && (!foreign || k.forOthers()) })
 }
 
 // set adds, replaces or removes a cookie as RFC 6265 and its draft successor

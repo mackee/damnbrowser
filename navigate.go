@@ -29,8 +29,13 @@ type navigation struct {
 	Replace     bool    `json:"replace"`
 	Reload      bool    `json:"reload"`
 	Delta       int     `json:"delta"`
-	// user is set if the user opens the URL.
+	Target      string  `json:"target"`
+	Window      int     `json:"window"`
+	// user is set if the user opens the URL. Otherwise by is the document that
+	// wants it, and page its URL then.
 	user bool
+	by   *document
+	page *url.URL
 }
 
 // visit is a document in the history of a page. Its own entries differ in the
@@ -49,6 +54,9 @@ type entry struct {
 // address bar. It keeps cookies, storage and history. If it fails, the page
 // stays where it was.
 func (p *Page) Goto(url string) error {
+	if p.frame != nil {
+		return fmt.Errorf("damnbrowser: go to %s: the page is in an iframe", url)
+	}
 	if err := p.visitURL(url); err != nil {
 		return fmt.Errorf("damnbrowser: go to %s: %w", url, err)
 	}
@@ -67,8 +75,8 @@ func (p *Page) visitURL(url string) error {
 // settle goes where the document wants to go and runs its scripts.
 func (p *Page) settle(left *int) error {
 	for {
-		if nav := p.doc.next; nav != nil {
-			p.doc.next = nil
+		if nav := p.next; nav != nil {
+			p.next = nil
 			if *left == 0 {
 				p.log.Warn("page not left: it goes from one document to the next without end", "to", address(nav.URL))
 			} else {
@@ -78,7 +86,7 @@ func (p *Page) settle(left *int) error {
 				}
 			}
 		}
-		if err := p.doc.resume(); err != nil || p.doc.next == nil {
+		if err := p.doc.resume(); err != nil || p.next == nil {
 			return err
 		}
 	}
@@ -93,51 +101,83 @@ func address(s string) string {
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }
 
-// navigate notes where the document wants to go. It goes there when none of
-// its code is running.
-func (d *document) navigate(request string) error {
+// navigate notes where the document wants to go, or wants a frame or the page
+// around it to go. They go there when none of their code is running. It reports
+// false if that would open another window.
+func (d *document) navigate(request string) (bool, error) {
 	var nav navigation
 	if err := json.Unmarshal([]byte(request), &nav); err != nil {
-		return err
+		return false, err
 	}
-	d.next = &nav
-	return nil
+	nav.by, nav.page = d, d.location(nav.From)
+	to := d.destination(nav)
+	if to == nil {
+		return false, nil
+	}
+	if to != d.page && !d.mayNavigate(to) {
+		d.page.log.Warn("page not left: an iframe may not do that", "to", address(nav.URL), "iframe", address(d.url.String()))
+		return true, nil
+	}
+	to.next = &nav
+	return true, nil
 }
 
 // location returns the current URL of the document, which it can change within
 // its origin.
 func (d *document) location(href string) *url.URL {
-	if u, err := url.Parse(href); err == nil && sameOrigin(u, d.url) {
+	if u, err := url.Parse(href); err == nil && sameOrigin(u, d.site) {
 		return u
 	}
-	return d.url
+	return d.site
+}
+
+// trip is a navigation that is ready to go.
+type trip struct {
+	nav    navigation
+	sender sender
+	// req is nil for the HTML in an iframe element.
+	req *http.Request
+	// target and index say where a navigation in the history leads.
+	target, index int
+}
+
+// plan prepares a navigation. It returns nil if it leads nowhere.
+func (p *Page) plan(nav navigation) (*trip, error) {
+	t := &trip{target: p.current}
+	if nav.Delta != 0 {
+		if t.target, t.index = p.traverse(nav.Delta); t.target < 0 {
+			return nil, nil
+		}
+		nav.URL = p.visits[t.target].Entries[t.index].Href
+	}
+	t.nav = nav
+	t.sender = sender{use: navigating, above: p.above()}
+	if !nav.user {
+		t.sender.page, t.sender.quiet, t.sender.opaque = nav.page, nav.From == "", nav.by.opaque
+	}
+	if p.frame != nil {
+		if nav.URL == srcdocURL {
+			return t, nil
+		}
+		t.sender.admit = p.admit()
+	}
+	var err error
+	if nav.Body == nil {
+		t.req, err = http.NewRequest(http.MethodGet, nav.URL, nil)
+	} else if t.req, err = http.NewRequest(http.MethodPost, nav.URL, strings.NewReader(*nav.Body)); err == nil {
+		t.req.Header.Set("Content-Type", nav.ContentType)
+	}
+	return t, err
 }
 
 // load replaces the document of the page. It reports false if the response is
 // not a document, such as a download, and the page stays.
 func (p *Page) load(nav navigation) (bool, error) {
-	target, index := p.current, 0
-	if nav.Delta != 0 {
-		if target, index = p.traverse(nav.Delta); target < 0 {
-			return false, nil
-		}
-		nav.URL = p.visits[target].Entries[index].Href
-	}
-	s := sender{use: navigating}
-	if !nav.user {
-		s.page, s.quiet = p.doc.location(nav.From), nav.From == ""
-	}
-	var req *http.Request
-	var err error
-	if nav.Body == nil {
-		req, err = http.NewRequest(http.MethodGet, nav.URL, nil)
-	} else if req, err = http.NewRequest(http.MethodPost, nav.URL, strings.NewReader(*nav.Body)); err == nil {
-		req.Header.Set("Content-Type", nav.ContentType)
-	}
-	if err != nil {
+	t, err := p.plan(nav)
+	if err != nil || t == nil {
 		return false, err
 	}
-	body, res, err := p.read(p.ctx, s, req)
+	body, res, err := p.read(p.ctx, t.sender, t.req)
 	if err != nil {
 		// The error of the client names the whole URL, which can hold form values.
 		if e := (*url.Error)(nil); !nav.user && errors.As(err, &e) {
@@ -145,35 +185,63 @@ func (p *Page) load(nav navigation) (bool, error) {
 		}
 		return false, err
 	}
-	if !nav.user && !isDocument(res) {
-		p.log.Warn("page not left: the response is not a document", "from", address(res.Request.URL.String()))
-		return false, nil
+	return p.install(t, body, res)
+}
+
+// install puts the document of a response in place of the current one. res is
+// nil for the HTML in an iframe element.
+func (p *Page) install(t *trip, body []byte, res *http.Response) (bool, error) {
+	nav := t.nav
+	d := &document{page: p, exchanges: map[string]*exchange{}}
+	var contentType string
+	if res == nil {
+		around := p.frame.parent
+		d.url, d.site, d.opaque, d.fallback = &url.URL{Scheme: "about", Opaque: "srcdoc"}, around.site, around.opaque, p.frame.base
+		d.status, d.header, d.policies = http.StatusOK, http.Header{}, slices.Clone(around.policies)
+		contentType = "text/html; charset=utf-8"
+	} else {
+		if !nav.user && !isDocument(res) {
+			p.log.Warn("page not left: the response is not a document", "from", address(res.Request.URL.String()))
+			return false, nil
+		}
+		final := *res.Request.URL
+		if final.Fragment == "" {
+			if u, err := url.Parse(nav.URL); err == nil {
+				final.Fragment, final.RawFragment = u.Fragment, u.RawFragment
+			}
+		}
+		d.url, d.site, d.status, d.header, d.policies = &final, &final, res.StatusCode, res.Header, headerPolicies(res.Header)
+		contentType = res.Header.Get("Content-Type")
 	}
-	source, err := parseDocument(body, res.Header.Get("Content-Type"))
+	if p.frame != nil {
+		if err := d.confine(); err != nil {
+			return false, err
+		}
+	}
+	source, err := parseDocument(body, contentType)
 	if err != nil {
 		return false, err
 	}
-	final := *res.Request.URL
-	if final.Fragment == "" {
-		if u, err := url.Parse(nav.URL); err == nil {
-			final.Fragment, final.RawFragment = u.Fragment, u.RawFragment
-		}
+	if p.framing {
+		d.policies = append(d.policies, metaPolicies(source)...)
 	}
 
 	p.leave()
+	p.next = nil
 	switch {
 	case nav.Delta != 0:
-		p.current = target
-		p.visits[target].Index = index
+		p.current = t.target
+		p.visits[t.target].Index = t.index
 	case nav.Reload:
 	default:
 		p.enter(nav.Replace)
 	}
-	p.arrive(&final)
+	p.arrive(d.url)
 
-	d := &document{page: p, url: &final, status: res.StatusCode, header: res.Header, exchanges: map[string]*exchange{}}
+	p.tree.documents++
+	d.number = p.tree.documents
 	d.ctx, d.cancel = context.WithCancel(p.ctx)
-	if err := d.start(source, s.referrer(&final)); err != nil {
+	if err := d.start(source, t.sender.referrer(d.site)); err != nil {
 		d.close()
 		return false, err
 	}
@@ -220,7 +288,9 @@ func (p *Page) leave() {
 	if left.After == 0 {
 		p.visits = p.visits[:p.current+1]
 	}
-	p.session[storageKey(p.doc.url)] = left.Session
+	if key := p.doc.sessionKey(); key != "" {
+		p.session[key] = left.Session
+	}
 }
 
 // enter adds a visit after the current entry, or in place of it.
@@ -294,7 +364,11 @@ func (p *Page) traverse(delta int) (target, index int) {
 func (d *document) start(source, referrer string) error {
 	p := d.page
 	console := &logWriter{log: p.log}
-	js, err := spidermonkey.New(spidermonkey.Config{MaxMemoryBytes: 1 << 30, Stdout: console, Stderr: console})
+	memory := 1 << 30
+	if p.frame != nil {
+		memory = frameMemory
+	}
+	js, err := spidermonkey.New(spidermonkey.Config{MaxMemoryBytes: memory, Stdout: console, Stderr: console})
 	if err != nil {
 		return err
 	}
@@ -308,7 +382,8 @@ func (d *document) start(source, referrer string) error {
 		After    int             `json:"after"`
 		Session  json.RawMessage `json:"session,omitempty"`
 		Referrer string          `json:"referrer"`
-	}{visit: *p.visits[p.current], Session: p.session[storageKey(d.url)], Referrer: referrer}
+		Frame    *frameInfo      `json:"frame,omitempty"`
+	}{visit: *p.visits[p.current], Session: p.session[d.sessionKey()], Referrer: referrer, Frame: d.info()}
 	for i, v := range p.visits {
 		switch {
 		case i < p.current:

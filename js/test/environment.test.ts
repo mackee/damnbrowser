@@ -136,7 +136,7 @@ test("code that only checks for a class finds it", () => {
 
 test("methods without effect exist", () => {
   const { win } = openPage();
-  const names = ["scrollTo", "scrollBy", "scroll", "focus", "blur", "alert", "print", "open", "close", "postMessage"];
+  const names = ["scrollTo", "scrollBy", "scroll", "focus", "blur", "alert", "print", "open", "close"];
   expect(names.map((name) => (Reflect.get(win, name) as () => unknown)())).toEqual(names.map(() => null));
   expect(win.document.execCommand("copy")).toBe(false);
   expect(win.screen).toMatchObject({ width: 1280, height: 720, orientation: { type: "landscape-primary" } });

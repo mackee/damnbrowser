@@ -22,6 +22,8 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -60,6 +62,10 @@ type Browser struct {
 	// LocalStorage keeps the localStorage of all pages. If it is nil, each page
 	// starts with none and has its own.
 	LocalStorage *LocalStorage
+	// LoadFrames loads the documents in iframes and runs their scripts. Use
+	// Page.Frame to work with them. Each has an interpreter of its own, so pages
+	// with many iframes take longer and need more memory.
+	LoadFrames bool
 }
 
 type script struct {
@@ -98,6 +104,8 @@ func (b *Browser) Open(ctx context.Context, url string) (*Page, error) {
 
 func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
 	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, session: map[string]json.RawMessage{}, cookies: b.Jar, local: b.LocalStorage}
+	p.framing, p.tree, p.left = b.LoadFrames, &tree{windows: map[int]*Page{}, apart: map[string]*LocalStorage{}}, maxNavigations
+	p.id = p.tree.add(p)
 	if p.local == nil {
 		p.local = NewLocalStorage()
 	}
@@ -195,7 +203,18 @@ type Page struct {
 	visits  []*visit
 	// current is the index of the visit that doc belongs to.
 	current int
-	doc     *document
+	// doc is nil if the page is an empty iframe.
+	doc *document
+	// next is where the page has to go.
+	next *navigation
+	// id is the number of the page in tree.windows.
+	id      int
+	tree    *tree
+	framing bool
+	// frame is nil if the page is not in an iframe.
+	frame *frame
+	// left is how often an iframe may still go to another document during a call.
+	left int
 }
 
 // document is one document of a page, with an interpreter of its own.
@@ -204,13 +223,28 @@ type document struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	url    *url.URL
-	status int
-	header http.Header
-	// next is where the document wants to go.
-	next *navigation
+	// site is the URL that decides about the origin and the site. It differs from
+	// url if the HTML comes from an iframe element.
+	site *url.URL
+	// opaque is set if the document has an origin of its own instead.
+	opaque bool
+	// fallback is the base URL if url cannot be one.
+	fallback string
+	status   int
+	header   http.Header
+	policies []policy
+	denied   sandbox
+	// number tells the documents of a page and its frames apart.
+	number int
+	frames map[int]*Page
+	// swept is when the page was last asked for removed iframes.
+	swept time.Time
+	// messages is the size of the messages that wait for the document.
+	messages int
 	// scripts are those that have not run yet.
 	scripts []script
-	ready   bool
+	// ready is set when the document is there, and completed when its iframes are too.
+	ready, completed bool
 	// base is the URL that import() in classic scripts is resolved against.
 	base    string
 	modules map[string]string
@@ -223,6 +257,9 @@ type document struct {
 
 // Close releases the interpreter and the page's connections.
 func (p *Page) Close() {
+	if p.frame != nil {
+		return
+	}
 	if p.doc != nil {
 		p.doc.close()
 	}
@@ -230,6 +267,10 @@ func (p *Page) Close() {
 }
 
 func (d *document) close() {
+	for _, child := range d.frames {
+		child.discard()
+	}
+	d.frames = nil
 	d.cancel()
 	if d.web != nil {
 		d.web.Close()
@@ -241,14 +282,43 @@ func (d *document) close() {
 
 // StatusCode returns the HTTP status of the current document. Open succeeds whatever the
 // status is, as in a browser.
-func (p *Page) StatusCode() int { return p.doc.status }
+func (p *Page) StatusCode() int {
+	if p.doc == nil {
+		return 0
+	}
+	return p.doc.status
+}
 
 // Header returns the header of the HTTP response that the document came with, after
 // redirects.
-func (p *Page) Header() http.Header { return p.doc.header }
+func (p *Page) Header() http.Header {
+	if p.doc == nil {
+		return nil
+	}
+	return p.doc.header
+}
+
+// eval runs src in the current document.
+func (p *Page) eval(src string) (string, error) {
+	if p.doc == nil {
+		return "", p.absent()
+	}
+	return p.doc.eval(src)
+}
+
+// absent says why a page has no document.
+func (p *Page) absent() error {
+	switch f := p.frame; {
+	case f.gone:
+		return errors.New("the iframe no longer exists")
+	case f.failed != nil:
+		return f.failed
+	}
+	return errors.New("the iframe is empty")
+}
 
 // HTML returns the current document serialized as HTML.
-func (p *Page) HTML() (string, error) { return p.doc.eval("__browser.html()") }
+func (p *Page) HTML() (string, error) { return p.eval("__browser.html()") }
 
 // Snapshot returns the current document as HTML that looks the same without its scripts,
 // for example to render or save it. Unlike HTML, it includes CSS rules that scripts
@@ -259,10 +329,10 @@ func (p *Page) HTML() (string, error) { return p.doc.eval("__browser.html()") }
 // The HTML is not safe to show in a browser if you do not trust the page: event handler
 // attributes, javascript: URLs and the srcdoc of iframes are still there. Fetch loads the
 // files that it refers to.
-func (p *Page) Snapshot() (string, error) { return p.doc.eval("__browser.snapshot()") }
+func (p *Page) Snapshot() (string, error) { return p.eval("__browser.snapshot()") }
 
 // Eval runs src in the page and returns its value converted to a string.
-func (p *Page) Eval(src string) (string, error) { return p.doc.eval(src) }
+func (p *Page) Eval(src string) (string, error) { return p.eval(src) }
 
 // parseDocument normalizes a page with an HTML5 parser, because linkedom does
 // not supply the html, head and body tags a page leaves out.
@@ -280,7 +350,7 @@ func parseDocument(body []byte, contentType string) (string, error) {
 // script loads the source of a script. The page can get at it, so it is only
 // loaded with cookies from the page's own origin.
 func (d *document) script(u string) (string, error) {
-	body, res, err := d.page.get(sender{use: matching, page: d.url}, u)
+	body, res, err := d.page.get(d.sender(matching, d.site), u)
 	if err != nil {
 		return "", err
 	}
@@ -396,24 +466,28 @@ func (d *document) moduleSource(u string) (string, error) {
 func (d *document) boot(source string, carried []byte) error {
 	global := d.js.Global()
 	undefined := spidermonkey.Undefined()
-	origin := storageKey(d.url)
+	origin, local, foreign := storageKey(d.site), d.storage(), d.foreign()
 	for name, fn := range map[string]func(args []spidermonkey.Value) (spidermonkey.Value, error){
 		"script": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			code, err := d.script(args[0].String())
 			return spidermonkey.ValueOf(code), err
 		},
 		"navigate": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
-			return undefined, d.navigate(args[0].String())
+			ok, err := d.navigate(args[0].String())
+			return spidermonkey.ValueOf(ok), err
+		},
+		"frame": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			return d.frameCall(args)
 		},
 		"cookies": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
-			return spidermonkey.ValueOf(d.page.cookies.forScript(d.location(args[0].String()))), nil
+			return spidermonkey.ValueOf(d.page.cookies.forScript(d.location(args[0].String()), foreign)), nil
 		},
 		"setCookie": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
-			d.page.cookies.storeFromScript(d.location(args[1].String()), args[0].String())
+			d.page.cookies.storeFromScript(d.location(args[1].String()), args[0].String(), foreign)
 			return undefined, nil
 		},
 		"local": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
-			return d.page.local.call(origin, args)
+			return local.call(origin, args)
 		},
 		"send": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			return undefined, d.send(args)
@@ -451,6 +525,9 @@ func (d *document) boot(source string, carried []byte) error {
 	if err := json.Unmarshal([]byte(list), &scripts); err != nil {
 		return err
 	}
+	if d.denied.scripts {
+		scripts = nil
+	}
 	// Parser-blocking scripts run first, then deferred ones and modules.
 	for _, late := range []bool{false, true} {
 		for _, s := range scripts {
@@ -475,9 +552,9 @@ func (d *document) resume() error {
 			}
 			d.page.log.Warn("page script failed", "src", s.Src, "error", err)
 		}
-		if d.next != nil {
+		if d.page.next != nil {
 			// The user never saw this document, so it is not worth going back to.
-			d.next.Replace = true
+			d.page.next.Replace = true
 			return nil
 		}
 	}
@@ -485,7 +562,27 @@ func (d *document) resume() error {
 		return nil
 	}
 	d.ready = true
-	_, err := d.eval("__browser.ready()")
+	if _, err := d.eval(`__browser.ready("interactive")`); err != nil {
+		return err
+	}
+	return d.complete()
+}
+
+// complete fires the load event once the iframes have loaded.
+func (d *document) complete() error {
+	if !d.ready || d.completed {
+		return nil
+	}
+	for _, child := range d.frames {
+		if !child.frame.settled {
+			return nil
+		}
+	}
+	d.completed = true
+	if f := d.page.frame; f != nil {
+		f.announce = true
+	}
+	_, err := d.eval(`__browser.ready("complete")`)
 	return err
 }
 
@@ -524,20 +621,29 @@ func (d *document) run(s script) error {
 // stays where it was.
 func (p *Page) WaitIdle(quiet, maxWait time.Duration) error {
 	quiet = orDefault(quiet, 500*time.Millisecond)
-	var (
-		last string
-		doc  *document
-	)
+	var last []string
 	changed := time.Now()
 	_, err := p.drive(100*time.Millisecond, maxWait, func() (bool, error) {
-		state, err := p.doc.eval("__browser.pending() + ':' + __browser.html()")
-		if err != nil {
-			return false, err
+		var now []string
+		busy := false
+		for _, q := range p.root().family() {
+			if q.frame != nil && (q.moving() || !q.frame.settled) {
+				busy = true
+			}
+			if q.doc == nil {
+				continue
+			}
+			state, err := q.eval("__browser.pending() + ':' + __browser.html()")
+			if err != nil {
+				return false, err
+			}
+			busy = busy || !strings.HasPrefix(state, "0:")
+			now = append(now, strconv.Itoa(q.doc.number), state)
 		}
-		if state != last || p.doc != doc {
-			last, doc, changed = state, p.doc, time.Now()
+		if !slices.Equal(now, last) {
+			last, changed = now, time.Now()
 		}
-		return strings.HasPrefix(state, "0:") && time.Since(changed) >= quiet, nil
+		return !busy && time.Since(changed) >= quiet, nil
 	})
 	return err
 }
@@ -546,7 +652,7 @@ func (p *Page) WaitIdle(quiet, maxWait time.Duration) error {
 // truthy, and reports whether that happened within maxWait. Zero means 15s.
 func (p *Page) WaitFor(expr string, maxWait time.Duration) (bool, error) {
 	return p.drive(10*time.Millisecond, maxWait, func() (bool, error) {
-		v, err := p.doc.eval("!!(" + expr + "\n)")
+		v, err := p.eval("!!(" + expr + "\n)")
 		return v == "true", err
 	})
 }
@@ -554,6 +660,14 @@ func (p *Page) WaitFor(expr string, maxWait time.Duration) (bool, error) {
 // drive runs the event loop until done, asked every poll, returns true.
 func (p *Page) drive(poll, maxWait time.Duration, done func() (bool, error)) (bool, error) {
 	maxWait = orDefault(maxWait, 15*time.Second)
+	asked := p
+	p = p.root()
+	if asked != p && asked.frame.gone {
+		return false, asked.absent()
+	}
+	for _, q := range p.family() {
+		q.left = maxNavigations
+	}
 	var (
 		start    = time.Now()
 		left     = maxNavigations
@@ -562,29 +676,45 @@ func (p *Page) drive(poll, maxWait time.Duration, done func() (bool, error)) (bo
 		doneErr  error
 	)
 	stop := func() bool {
-		if p.doc.next != nil {
+		if p.next != nil {
 			return true
 		}
 		if time.Since(checked) < poll {
 			return false
 		}
 		checked = time.Now()
-		finished, doneErr = done()
+		// An iframe that is on its way to another document is not asked before it is there.
+		if !(asked.frame != nil && asked.moving()) {
+			finished, doneErr = done()
+		}
 		return finished || doneErr != nil || time.Since(start) >= maxWait
 	}
 	for {
 		if err := p.settle(&left); err != nil {
 			return false, err
 		}
+		if len(p.doc.frames) > 0 {
+			if err := p.round(); err != nil {
+				return false, err
+			}
+			if p.next == nil && stop() {
+				return finished, doneErr
+			}
+			time.Sleep(time.Millisecond)
+			continue
+		}
 		// The heartbeat keeps the loop turning while the page has nothing to do.
 		if _, err := p.doc.eval("globalThis.__browser_heartbeat ??= setInterval(() => {}, 10); 0"); err != nil {
 			return false, err
 		}
-		err := p.doc.web.Loop().RunUntil(p.ctx, stop)
+		err := p.doc.web.Loop().RunUntil(p.ctx, func() bool { return len(p.doc.frames) > 0 || stop() })
 		if doneErr != nil {
 			return false, doneErr
 		}
-		if err == nil && (finished || p.doc.next == nil) {
+		if err == nil && !finished && len(p.doc.frames) > 0 {
+			continue
+		}
+		if err == nil && (finished || p.next == nil) {
 			return finished, nil
 		}
 		if err != nil {

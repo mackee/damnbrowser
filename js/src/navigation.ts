@@ -5,10 +5,17 @@ import { isFragmentNavigation, Session, type Visit } from "./session.js";
 
 const PARTS = ["pathname", "search", "hash", "host", "hostname", "port", "protocol"] as const;
 
-/** Goes to another document, whatever its URL is. */
-export function leave({ win, host }: Page, url: string, request: Partial<Navigation> = {}): void {
-  if (/^https?:/i.test(url)) host.navigate({ url, from: win.location.href, ...request });
-  else console.warn(`${address(url)} was not loaded: only http and https URLs are`);
+/** Goes to another document, whatever its URL is. Returns false if that would open a window. */
+export function leave({ win, host }: Page, url: string, request: Partial<Navigation> = {}): boolean {
+  if (/^https?:/i.test(url)) return host.navigate({ url, from: win.location.href, ...request }) !== false;
+  console.warn(`${address(url)} was not loaded: only http and https URLs are`);
+  return true;
+}
+
+/** What a target attribute means: this window, one that is there perhaps, or a new one. */
+export function windowOf({ host, info }: Page, target: string): "own" | "other" | "new" {
+  if (/^(|_self)$/i.test(target) || (info?.parent === undefined && /^_(top|parent)$/i.test(target))) return "own";
+  return host.frames && !/^_blank$/i.test(target) ? "other" : "new";
 }
 
 /** Installs location and history. Returns what the next document needs to know about the latter. */

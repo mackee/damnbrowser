@@ -89,16 +89,16 @@ func TestJarSaves(t *testing.T) {
 		"session=1; HttpOnly; Secure; SameSite=Strict", "lax=1; domain=example.com; path=/; max-age=100; samesite=lax", "none=1; Secure; SameSite=None",
 		"sjis=\x83\x65; path=/", `json={"a":"é"}`, "flag", "__Host-x=1; Secure; path=/", "gone=1; path=/", "gone=; path=/; max-age=0",
 	} {
-		jar.store(u, line)
+		jar.store(u, line, false)
 	}
 	v6 := parseURL(t, "http://[2001:db8::1]/")
-	jar.store(v6, "six=1")
+	jar.store(v6, "six=1", false)
 	data, err := json.Marshal(jar)
 	if err != nil {
 		t.Fatal(err)
 	}
 	loaded := &CookieJar{}
-	loaded.store(u, "old=1")
+	loaded.store(u, "old=1", false)
 	if err := json.Unmarshal(data, loaded); err != nil {
 		t.Fatal(err)
 	}
@@ -160,9 +160,9 @@ func TestJarExpiry(t *testing.T) {
 	// A cookie disappears when its time has come.
 	jar := NewCookieJar()
 	jar.SetCookies(u, []*http.Cookie{{Name: "a", Expires: time.Now().Add(50 * time.Millisecond)}, {Name: "b"}})
-	before := jar.forScript(u)
+	before := jar.forScript(u, false)
 	time.Sleep(60 * time.Millisecond)
-	if after := jar.forScript(u); before != "a=; b=" || after != "b=" {
+	if after := jar.forScript(u, false); before != "a=; b=" || after != "b=" {
 		t.Errorf("got %q, then %q", before, after)
 	}
 }
@@ -170,25 +170,25 @@ func TestJarExpiry(t *testing.T) {
 func TestJarOrderAndLimit(t *testing.T) {
 	jar, u := NewCookieJar(), parseURL(t, "https://example.com/a/b/c")
 	for _, line := range []string{"r=1; path=/", "b=1; path=/a/b", "a=1; path=/a", "s=1; path=/", "r=2; path=/"} {
-		jar.store(u, line)
+		jar.store(u, line, false)
 	}
-	if got := jar.forScript(u); got != "b=1; a=1; r=2; s=1" {
+	if got := jar.forScript(u, false); got != "b=1; a=1; r=2; s=1" {
 		t.Errorf("got %q", got)
 	}
 	for i := range 2 * maxCookies {
-		jar.store(u, fmt.Sprintf("n%d=1; path=/", i))
+		jar.store(u, fmt.Sprintf("n%d=1; path=/", i), false)
 	}
-	jar.store(u, "r=3; path=/") // can still change
-	jar.store(parseURL(t, "https://other.com/"), "o=1")
+	jar.store(u, "r=3; path=/", false) // can still change
+	jar.store(parseURL(t, "https://other.com/"), "o=1", false)
 	if got := jar.at(u); len(got) != maxCookies || got[2].value != "3" {
 		t.Errorf("%d cookies, the third is %v", len(got), got[2])
 	}
-	if got := jar.forScript(parseURL(t, "https://other.com/")); got != "o=1" {
+	if got := jar.forScript(parseURL(t, "https://other.com/"), false); got != "o=1" {
 		t.Errorf("the other site has %q", got)
 	}
-	jar.store(u, "r=; path=/; max-age=0")
-	jar.store(u, "last=1; path=/")
-	if got := jar.forScript(u); !strings.HasSuffix(got, "last=1") || strings.Contains(got, "r=3") {
+	jar.store(u, "r=; path=/; max-age=0", false)
+	jar.store(u, "last=1; path=/", false)
+	if got := jar.forScript(u, false); !strings.HasSuffix(got, "last=1") || strings.Contains(got, "r=3") {
 		t.Errorf("no room after a cookie was removed: %q", got)
 	}
 }
@@ -197,14 +197,14 @@ func TestJarOrderAndLimit(t *testing.T) {
 // anything that would change the meaning of a header.
 func TestJarForClients(t *testing.T) {
 	jar, u := NewCookieJar(), parseURL(t, "https://example.com/")
-	jar.store(u, "flag")
-	jar.store(u, `q="x"`)
-	jar.store(u, `one="`)
+	jar.store(u, "flag", false)
+	jar.store(u, `q="x"`, false)
+	jar.store(u, `one="`, false)
 	jar.SetCookies(u, []*http.Cookie{
 		{Name: "a", Value: "b c", Quoted: true}, {Name: "x=y", Value: "1"}, {Name: "x", Value: "1; y=2"}, {Name: "x\n", Value: "1"},
 		{Name: "x", Value: "1", Path: "/\r"}, {Name: "__Host-x", Value: "1"}, {}, {Name: "none", SameSite: http.SameSiteNoneMode},
 	})
-	if got := jar.forScript(u); got != `flag; q="x"; one="; a="b c"; none=` {
+	if got := jar.forScript(u, false); got != `flag; q="x"; one="; a="b c"; none=` {
 		t.Errorf("got %s", got)
 	}
 	list := jar.Cookies(u)
@@ -223,8 +223,8 @@ func TestJarConcurrently(t *testing.T) {
 		wg.Go(func() {
 			u := parseURL(t, fmt.Sprintf("https://h%d.example.com/", i%2))
 			for n := range 50 {
-				jar.store(u, fmt.Sprintf("c%d=%d", i, n))
-				jar.forScript(u)
+				jar.store(u, fmt.Sprintf("c%d=%d", i, n), false)
+				jar.forScript(u, false)
 				data, err := json.Marshal(jar)
 				if err == nil {
 					err = json.Unmarshal(data, NewCookieJar())
@@ -300,9 +300,9 @@ func TestJarIsShared(t *testing.T) {
 func TestJarKeepsSitesApart(t *testing.T) {
 	jar, from := NewCookieJar(), parseURL(t, "https://a.s3.amazonaws.com/")
 	for _, domain := range []string{"amazonaws.com", "s3.amazonaws.com", "com"} {
-		jar.store(from, "bad=1; domain="+domain)
+		jar.store(from, "bad=1; domain="+domain, false)
 	}
-	jar.store(from, "good=1; domain=a.s3.amazonaws.com")
+	jar.store(from, "good=1; domain=a.s3.amazonaws.com", false)
 	data, err := json.Marshal(jar)
 	if err != nil {
 		t.Fatal(err)
@@ -315,7 +315,7 @@ func TestJarKeepsSitesApart(t *testing.T) {
 		for u, want := range map[string]string{
 			from.String(): "good=1", "https://x.a.s3.amazonaws.com/": "good=1", "https://b.s3.amazonaws.com/": "", "https://amazonaws.com/": "", "https://www.amazonaws.com/": "",
 		} {
-			if got := j.forScript(parseURL(t, u)); got != want {
+			if got := j.forScript(parseURL(t, u), false); got != want {
 				t.Errorf("%s gets %q, want %q", u, got, want)
 			}
 		}
@@ -327,9 +327,9 @@ func TestJarProtectsNamelessCookies(t *testing.T) {
 	u := parseURL(t, "https://example.com/")
 	for _, line := range []string{"other", "=a=1", "other; max-age=0"} {
 		jar := NewCookieJar()
-		jar.store(u, "token; HttpOnly; Secure")
-		jar.storeFromScript(u, line)
-		jar.store(parseURL(t, "http://example.com/"), line)
+		jar.store(u, "token; HttpOnly; Secure", false)
+		jar.storeFromScript(u, line, false)
+		jar.store(parseURL(t, "http://example.com/"), line, false)
 		if got := jar.at(u); len(got) != 1 || got[0].value != "token" {
 			t.Errorf("%s changes the cookies to %v", line, got)
 		}
@@ -350,7 +350,7 @@ func TestSavingKeepsTheReach(t *testing.T) {
 			if rapid.Bool().Draw(t, "has domain") {
 				line += "; domain=" + host.Draw(t, "domain")
 			}
-			jar.store(parseURL(t, "https://"+host.Draw(t, "host")+"/"), line)
+			jar.store(parseURL(t, "https://"+host.Draw(t, "host")+"/"), line, false)
 		}
 		data, err := json.Marshal(jar)
 		if err != nil {
@@ -362,7 +362,7 @@ func TestSavingKeepsTheReach(t *testing.T) {
 		}
 		for _, h := range hosts {
 			u := parseURL(t, "https://"+h+"/")
-			if got, want := loaded.forScript(u), jar.forScript(u); got != want {
+			if got, want := loaded.forScript(u, false), jar.forScript(u, false); got != want {
 				t.Fatalf("%s gets %q after loading, %q before", h, got, want)
 			}
 		}

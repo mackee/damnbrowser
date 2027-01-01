@@ -1,6 +1,6 @@
 // The page environment: linkedom's DOM plus the browser globals it lacks.
 // Layout does not exist here, so geometry is zero and everything is "visible".
-import { clearTimeout, setTimeout, URL } from "./intrinsics.js";
+import { clearTimeout, DOMException, setTimeout, URL } from "./intrinsics.js";
 import { parseHTML } from "linkedom";
 import { type Actions, createActions } from "./actions.js";
 import { createActivation, installClick } from "./activation.js";
@@ -9,10 +9,11 @@ import { type Forms, installControls } from "./controls.js";
 import { installDOM } from "./dom.js";
 import { installEventClasses, installEvents } from "./events.js";
 import { Focus } from "./focus.js";
+import { Frames } from "./frames.js";
 import { installLinks } from "./links.js";
 import { followRefresh, installNavigation } from "./navigation.js";
 import { installNetwork } from "./network.js";
-import { Activity, define, type Host, type Page, type Win } from "./page.js";
+import { Activity, define, type FrameInfo, type Host, type Page, type Win } from "./page.js";
 import { report } from "./report.js";
 import { Scripts, type ScriptInfo } from "./scripts.js";
 import { installSelectors } from "./selectors.js";
@@ -42,8 +43,9 @@ export interface Environment {
   /** The HTML that looks the same without scripts. */
   snapshot(): string;
   runScript(index: number, code: string, url: string): void;
-  /** Fires the events that follow the scripts of the page. */
-  ready(): void;
+  /** Fires the events that follow the scripts of the page: those before its iframes have loaded, those after that, or all. */
+  ready(stage?: "interactive" | "complete"): void;
+  readonly frames: Frames;
   /** Says goodbye to the page and returns as JSON what the next document gets. */
   leave(): string;
 }
@@ -53,6 +55,7 @@ export interface Carried extends Partial<Visit> {
   /** The items of sessionStorage. */
   readonly session?: Entries;
   readonly referrer?: string;
+  readonly frame?: FrameInfo;
 }
 
 /** Turns win, the engine's global object, into the window of a page. */
@@ -62,11 +65,13 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   for (const name of ["window", "self", "top", "parent", "frames"]) define(win, name, win);
   define(win, "document", document);
 
+  const info = carried.frame;
   const baseURL = () => {
+    const own = info?.base || win.location.href;
     const base = document.querySelector("base[href]")?.getAttribute("href");
-    return base && URL.canParse(base, win.location.href) ? new URL(base, win.location.href).href : win.location.href;
+    return base && URL.canParse(base, own) ? new URL(base, own).href : own;
   };
-  const page: Page = { win, document, host, activity: new Activity(), userAgent, baseURL };
+  const page: Page = { win, document, host, activity: new Activity(), userAgent, baseURL, info };
   let forms: Forms;
   let focus: Focus;
   installEvents(page, createActivation(page, { forms: () => forms, focus: () => focus }));
@@ -80,30 +85,41 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   installSelectors(page, focus);
   installClick(page);
   const happens = installTiming(win);
-  installWindow(win, userAgent);
+  installWindow(win, userAgent, info?.origin ?? win.location.origin);
   const session = new Items(carried.session);
-  define(win, "localStorage", createStorage(new SharedItems(host.local)));
-  define(win, "sessionStorage", createStorage(session));
+  if (info?.opaque) for (const name of ["localStorage", "sessionStorage"]) deny(win, name);
+  else {
+    define(win, "localStorage", createStorage(new SharedItems(host.local)));
+    define(win, "sessionStorage", createStorage(session));
+  }
   installDocument(page);
-  const scripts = new Scripts(page);
+  if (info?.opaque) deny(document, "cookie");
+  const frames = new Frames(page);
+  const scripts = new Scripts(page, frames);
+  frames.attachAll(document);
 
   return {
     scripts: scripts.list(),
     actions: createActions(page, focus, forms),
+    frames,
     pending: () => page.activity.pending,
     html: () => withoutNUL(document.documentElement.outerHTML),
     snapshot: () => withoutNUL(snapshot()),
     runScript: (index, code, src) => scripts.runParsed(index, code, src),
-    ready() {
+    ready(stage) {
       const state = (value: DocumentReadyState) => {
         define(document, "readyState", value);
         report(() => document.dispatchEvent(new win.Event("readystatechange")));
       };
-      happens("domInteractive");
-      state("interactive");
-      happens("domContentLoadedEventStart");
-      report(() => document.dispatchEvent(new win.Event("DOMContentLoaded", { bubbles: true })));
-      happens("domContentLoadedEventEnd", "domComplete");
+      if (stage !== "complete") {
+        happens("domInteractive");
+        state("interactive");
+        happens("domContentLoadedEventStart");
+        report(() => document.dispatchEvent(new win.Event("DOMContentLoaded", { bubbles: true })));
+        happens("domContentLoadedEventEnd");
+      }
+      if (stage === "interactive") return;
+      happens("domComplete");
       state("complete");
       happens("loadEventStart");
       win.dispatchEvent(new win.Event("load"));
@@ -117,6 +133,14 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
       return JSON.stringify({ ...place, entries: states, session: session.entries() });
     },
   };
+}
+
+/** Makes access to a property throw, as in a document that has an origin of its own. */
+function deny(target: object, name: string): void {
+  const refuse = () => {
+    throw new DOMException(`the sandbox of the iframe has no access to ${name}`, "SecurityError");
+  };
+  Object.defineProperty(target, name, { configurable: true, get: refuse, set: refuse });
 }
 
 /** NUL would cut the string off on its way to Go. HTML cannot contain it anyway. */
@@ -144,7 +168,7 @@ function installClasses(win: Win, linkedom: Record<string, unknown>): void {
   installEventClasses(win);
 }
 
-function installWindow(win: Win, userAgent: string): void {
+function installWindow(win: Win, userAgent: string, origin: string): void {
   define(win, "navigator", {
     userAgent, language: "ja", languages: ["ja", "en"], platform: "", vendor: "", onLine: true,
     cookieEnabled: true, maxTouchPoints: 0, hardwareConcurrency: 4, sendBeacon: () => true, clipboard: {},
@@ -157,10 +181,10 @@ function installWindow(win: Win, userAgent: string): void {
   });
   const constants = {
     innerWidth: width, innerHeight: height, outerWidth: width, outerHeight: height, devicePixelRatio: 1,
-    scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: "", isSecureContext: true, origin: win.location.origin,
+    scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: "", isSecureContext: true, origin,
   };
   for (const [name, value] of Object.entries(constants)) define(win, name, value);
-  for (const name of ["scrollTo", "scrollBy", "scroll", "focus", "blur", "alert", "print", "open", "close", "postMessage"]) {
+  for (const name of ["scrollTo", "scrollBy", "scroll", "focus", "blur", "alert", "print", "open", "close"]) {
     define(win, name, () => null);
   }
   // Nobody is there to answer, so dialogs count as dismissed.

@@ -36,6 +36,13 @@ type sender struct {
 	page *url.URL
 	// quiet leaves out the Referer.
 	quiet bool
+	// opaque is set if the document has an origin of its own, as the sandbox
+	// attribute of an iframe can demand.
+	opaque bool
+	// above has the URLs of the documents around an iframe.
+	above []*url.URL
+	// admit returns an error if the request must not go to a URL.
+	admit func(u *url.URL, redirected bool) error
 }
 
 type senderKey struct{}
@@ -46,11 +53,20 @@ type senderKey struct{}
 // agent as a whole goes to that site. A chain of redirects that has left the
 // page's origin or site is not trusted again when it returns.
 func (s sender) trusts(chain []*url.URL) bool {
+	if s.opaque && s.use != navigating {
+		return false
+	}
 	near := map[use]func(a, b *url.URL) bool{including: sameSite, embedding: sameSite, matching: sameOrigin}[s.use]
 	if near == nil {
 		return s.use == navigating
 	}
 	return !slices.ContainsFunc(chain, func(u *url.URL) bool { return !near(s.page, u) })
+}
+
+// firstParty reports whether u is from the same site as all documents around the
+// one that the request is for.
+func (s sender) firstParty(u *url.URL) bool {
+	return !slices.ContainsFunc(s.above, func(a *url.URL) bool { return !sameSite(a, u) })
 }
 
 // chain returns the URLs of the redirects that led to a request, and its own.
@@ -68,6 +84,9 @@ func chain(req *http.Request) []*url.URL {
 // has redirected the request to a third one or back, it is not the page alone
 // that chose the target, and browsers send "null".
 func (s sender) origin(chain []*url.URL) string {
+	if s.opaque {
+		return "null"
+	}
 	for i, u := range chain[1:] {
 		if from := chain[i]; !sameOrigin(s.page, from) && !sameOrigin(from, u) {
 			return "null"
@@ -81,10 +100,17 @@ func (s sender) sends(k cookie, req *http.Request) bool {
 	if !s.trusts(chain(req)) {
 		return false
 	}
-	if s.use != navigating || s.page == nil || sameSite(s.page, req.URL) || k.sameSite == http.SameSiteNoneMode {
+	if k.sameSite == http.SameSiteNoneMode {
 		return true
 	}
-	return k.sameSite != http.SameSiteStrictMode && isSafe(req.Method)
+	if !s.firstParty(req.URL) {
+		return false
+	}
+	if s.use != navigating || s.page == nil || !s.opaque && sameSite(s.page, req.URL) {
+		return true
+	}
+	// Following a link counts as a visit of the user, but showing an iframe does not.
+	return len(s.above) == 0 && k.sameSite != http.SameSiteStrictMode && isSafe(req.Method)
 }
 
 func isSafe(method string) bool { return method == http.MethodGet || method == http.MethodHead }
@@ -115,6 +141,14 @@ type transport struct {
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	s := req.Context().Value(senderKey{}).(sender)
+	if s.admit != nil {
+		if err := s.admit(req.URL, req.Response != nil); err != nil {
+			if req.Body != nil {
+				req.Body.Close()
+			}
+			return nil, err
+		}
+	}
 	req = req.Clone(req.Context())
 	set := func(name, value string) {
 		req.Header.Del(name)
@@ -128,7 +162,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	urls := chain(req)
 	trusted := s.trusts(urls)
 	// foreign is set if a response is for the page only if the server says so.
-	foreign := s.use != navigating && s.use != embedding && slices.ContainsFunc(urls, func(u *url.URL) bool { return !sameOrigin(s.page, u) })
+	foreign := s.use != navigating && s.use != embedding && (s.opaque || slices.ContainsFunc(urls, func(u *url.URL) bool { return !sameOrigin(s.page, u) }))
 	if s.page != nil && (!isSafe(req.Method) || foreign) {
 		set("Origin", s.origin(urls))
 	}
@@ -147,7 +181,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if trusted {
 		for _, line := range res.Header.Values("Set-Cookie") {
-			t.cookies.store(req.URL, line)
+			t.cookies.store(req.URL, line, !s.firstParty(req.URL))
 		}
 	}
 	if checked && !shares(res, req.Header.Get("Origin")) {
@@ -244,6 +278,11 @@ func follow(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
+// sender returns what requests of the document say about it.
+func (d *document) sender(use use, page *url.URL) sender {
+	return sender{use: use, page: page, opaque: d.opaque, above: d.page.above()}
+}
+
 // do sends a request on behalf of s.
 func (p *Page) do(ctx context.Context, s sender, client *http.Client, req *http.Request) (*http.Response, error) {
 	if req.Header.Get("User-Agent") == "" {
@@ -274,7 +313,10 @@ func (p *Page) Fetch(ctx context.Context, url string) (body []byte, contentType 
 	if err != nil {
 		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", err)
 	}
-	body, res, err := p.read(ctx, sender{use: embedding, page: p.doc.url}, req)
+	if p.doc == nil {
+		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", p.absent())
+	}
+	body, res, err := p.read(ctx, p.doc.sender(embedding, p.doc.site), req)
 	if err != nil {
 		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", err)
 	}
@@ -375,14 +417,12 @@ func (d *document) send(args []spidermonkey.Value) error {
 	for _, h := range r.Headers {
 		req.Header.Add(h[0], h[1])
 	}
-	s := sender{page: d.location(r.From)}
+	s := d.sender(matching, d.location(r.From))
 	switch r.Credentials {
 	case "include":
 		s.use = including
 	case "omit":
 		s.use = omitting
-	default:
-		s.use = matching
 	}
 	client := *d.page.client
 	switch r.Redirect {

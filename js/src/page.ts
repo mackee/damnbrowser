@@ -6,12 +6,54 @@ export interface Host {
   /** Fetches the source of a script. */
   fetchText(url: string): string | Promise<string>;
   importModule(url: string): Promise<unknown>;
-  /** Loads another document once the code that is running has finished. */
-  navigate(request: Navigation): void;
+  /** Loads another document once the code that is running has finished. Returns false if that would open a window. */
+  navigate(request: Navigation): boolean;
   /** The value of document.cookie at a URL of the document. */
   cookies(href: string): string;
   setCookie(line: string, href: string): void;
   local: Local;
+  /** Is there if iframes are loaded. */
+  frames?: FrameHost;
+}
+
+/** What frames.ts needs. Windows of the page have numbers. */
+export interface FrameHost {
+  /** Loads the document of an iframe, and returns the number of its window, or 0 if there are too many. id is 0 for a new one. */
+  show(id: number, content: FrameContent): number;
+  remove(id: number): void;
+  /** Sends a serialized message to a window if it is from the origin, or from any one for "*". */
+  post(id: number, message: string, origin: string): void;
+  /** The window around another one, which is the same for the outermost. */
+  parent(id: number): number;
+  closed(id: number): boolean;
+}
+
+export interface FrameContent {
+  readonly name: string;
+  readonly sandbox: string | null;
+  /** Absolute, or empty for an empty frame. */
+  readonly url: string;
+  readonly srcdoc: string | null;
+  /** The URL and the base URL of this document. */
+  readonly from: string;
+  readonly base: string;
+}
+
+/** The place of a document if iframes are loaded. */
+export interface FrameInfo {
+  /** The numbers of the windows. The outermost has no parent. */
+  readonly id: number;
+  readonly parent?: number;
+  readonly top: number;
+  readonly name: string;
+  /** The base URL of a document whose own URL cannot be one. */
+  readonly base?: string;
+  readonly origin: string;
+  /** The document has an origin of its own. */
+  readonly opaque: boolean;
+  /** Whether scripts may run and forms may be sent. */
+  readonly scripting: boolean;
+  readonly forms: boolean;
 }
 
 /**
@@ -40,6 +82,9 @@ export interface Navigation {
   readonly reload?: boolean;
   /** Goes to another document in the history; see Session.beyond. */
   readonly delta?: number;
+  /** The window that leaves: a target attribute or a number. */
+  readonly target?: string;
+  readonly window?: number;
 }
 
 export interface Page {
@@ -47,6 +92,7 @@ export interface Page {
   readonly document: Document;
   readonly host: Host;
   readonly activity: Activity;
+  readonly info?: FrameInfo | undefined;
   readonly userAgent: string;
   /** The URL that relative URLs are resolved against. */
   readonly baseURL: () => string;

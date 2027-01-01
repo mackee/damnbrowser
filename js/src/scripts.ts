@@ -1,4 +1,5 @@
 import { setTimeout, URL } from "./intrinsics.js";
+import type { Frames } from "./frames.js";
 import { define, ownerOf, type Page } from "./page.js";
 import { describe, report } from "./report.js";
 
@@ -30,9 +31,11 @@ export class Scripts {
   /** Elements that already had their one chance to load. */
   readonly #seen = new WeakSet<Element>();
   #parsing = false;
+  readonly #frames: Frames;
 
-  constructor(page: Page) {
+  constructor(page: Page, frames: Frames) {
     this.#page = page;
+    this.#frames = frames;
     const { document } = page;
     for (const element of document.querySelectorAll("script,link")) this.#seen.add(element);
     this.#parsed = [...document.querySelectorAll("script")].filter(
@@ -97,6 +100,7 @@ export class Scripts {
     if (node.nodeType !== 1) return;
     const element = node as Element;
     for (const child of [...element.children]) this.#visit(child);
+    if (element.localName === "iframe") this.#frames.attach(element);
     if (this.#seen.has(element) || !element.isConnected) return;
     if (element.localName === "script") {
       const kind = scriptKind(element.getAttribute("type"));
@@ -133,6 +137,7 @@ export class Scripts {
           scripts.#parsing = false;
         }
         for (const script of this.querySelectorAll("script")) scripts.#seen.add(script);
+        scripts.#frames.attachAll(this);
       },
     });
   }

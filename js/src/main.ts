@@ -2,7 +2,7 @@
 import { createEnvironment, type Carried, type Environment } from "./environment.js";
 import { createFetch, type Wire } from "./fetch.js";
 import { moduleName } from "./module-name.js";
-import type { Host, Navigation, Win } from "./page.js";
+import type { FrameHost, Host, Navigation, Win } from "./page.js";
 
 declare global {
   var __browser: Environment;
@@ -17,7 +17,15 @@ function take<T>(name: string): T {
 }
 
 const wire: Wire = { send: take("send"), receive: take("receive"), end: take("end") };
-const navigate = take<(request: string) => void>("navigate");
+const navigate = take<(request: string) => boolean>("navigate");
+const frame = take<(operation: keyof FrameHost, id: number, ...args: string[]) => unknown>("frame");
+const frames: FrameHost = {
+  show: (id, content) => frame("show", id, JSON.stringify(content)) as number,
+  remove: (id) => void frame("remove", id),
+  post: (id, message, origin) => void frame("post", id, message, origin),
+  parent: (id) => frame("parent", id) as number,
+  closed: (id) => frame("closed", id) as boolean,
+};
 const host: Host = {
   fetchText: take("script"),
   importModule: (src) => import(moduleName(src)),
@@ -31,7 +39,7 @@ const host: Host = {
 function boot(html: string, url: string, userAgent: string, carried: Carried): string {
   const { fetch, abort } = createFetch(wire, () => location.href);
   Object.assign(globalThis, { __native_fetch: fetch, __native_fetch_abort: abort });
-  globalThis.__browser = createEnvironment(globalThis as Win, host, html, url, userAgent, carried);
+  globalThis.__browser = createEnvironment(globalThis as Win, carried.frame ? { ...host, frames } : host, html, url, userAgent, carried);
   return JSON.stringify(__browser.scripts);
 }
 

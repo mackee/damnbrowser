@@ -2,8 +2,8 @@
 // is kept apart from the attributes, which only hold the initial state.
 import { address } from "./address.js";
 import { DOMException, FormData as EngineFormData, URL, URLSearchParams } from "./intrinsics.js";
-import { leave } from "./navigation.js";
-import { define, type Page } from "./page.js";
+import { leave, windowOf } from "./navigation.js";
+import { define, type Navigation, type Page } from "./page.js";
 
 const values = new WeakMap<Element, string>();
 const checks = new WeakMap<Element, boolean>();
@@ -206,9 +206,6 @@ function entriesOf(form: Element, submitter: Element | null): [string, string][]
   }
   return out;
 }
-
-/** Whether a target attribute means the window of the page, which has no frames. */
-export const isOwnWindow = (target: string): boolean => /^(|_self|_top|_parent)$/i.test(target);
 
 function encodeForm(entries: [string, string][], enctype: string): { body: string; contentType: string } {
   if (enctype === "text/plain") return { body: entries.map(([name, value]) => `${name}=${value}\r\n`).join(""), contentType: enctype };
@@ -478,16 +475,21 @@ export function installControls(page: Page): Forms {
     const method = setting("method").toLowerCase();
     if (method === "dialog" || !form.isConnected) return;
     const action = new URL(setting("action") || document.URL, page.baseURL());
-    const target = setting("target");
-    if (!isOwnWindow(target)) {
-      console.warn(`the form was not sent to ${address(action.href)}: it opens another window`);
+    if (page.info?.forms === false) {
+      console.warn(`the form was not sent to ${address(action.href)}: the sandbox of the iframe does not allow it`);
       return;
     }
+    const target = setting("target");
+    const where = windowOf(page, target);
+    const go = (url: string, request?: Partial<Navigation>) => {
+      if (where !== "new" && leave(page, url, { ...request, ...(where === "other" && { target }) })) return;
+      console.warn(`the form was not sent to ${address(action.href)}: it opens another window`);
+    };
     const entries = entriesOf(form, submitter).map((pair) => pair.map((text) => text.replace(/\r\n?|\n/g, "\r\n")) as [string, string]);
-    if (method === "post") leave(page, action.href, encodeForm(entries, setting("enctype").toLowerCase()));
+    if (method === "post") go(action.href, encodeForm(entries, setting("enctype").toLowerCase()));
     else {
       action.search = String(new URLSearchParams(entries));
-      leave(page, action.href);
+      go(action.href);
     }
   };
   const forms: Forms = {

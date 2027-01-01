@@ -30,7 +30,7 @@ interface Internals {
 
 const enum Phase { NONE, CAPTURING, AT_TARGET, BUBBLING }
 
-export function installEvents({ win, document }: Page, activationOf: (element: Element) => Activation | undefined): void {
+export function installEvents({ win, document, info }: Page, activationOf: (element: Element) => Activation | undefined): void {
   let failing = false;
   /** Tells window about errors in listeners, but not about those in its answer. */
   const run: Run = (fn) => report(fn, (error) => {
@@ -91,7 +91,7 @@ export function installEvents({ win, document }: Page, activationOf: (element: E
       inner.currentTarget = node;
       inner.eventPhase = atTarget ? Phase.AT_TARGET : capture ? Phase.CAPTURING : Phase.BUBBLING;
       of(node).call(node, event, capture);
-      if (!capture && !inner._stopImmediatePropagationFlag) callHandler(node, event, run);
+      if (!capture && !inner._stopImmediatePropagationFlag) callHandler(node, event, run, info?.scripting !== false);
     };
     for (const step of path.toReversed()) visit(step, true);
     for (const step of path) if (step.atTarget || event.bubbles) visit(step, false);
@@ -142,12 +142,12 @@ const compiled = new WeakMap<object, { code: string; handler: (event: Event) => 
  * Calls the handler in the on<type> attribute of an element, or in the property
  * of document and window. linkedom adds those in element properties as listeners.
  */
-function callHandler(node: EventTarget, event: Event, run: Run): void {
+function callHandler(node: EventTarget, event: Event, run: Run, scripting: boolean): void {
   const name = `on${event.type}`;
   let handler: unknown;
   if ((node as Node).nodeType === 1) {
     const code = (node as Element).getAttribute(name);
-    if (code === null || Reflect.get(node, name)) return;
+    if (code === null || !scripting || Reflect.get(node, name)) return;
     let entry = compiled.get(node);
     if (entry?.code !== code) {
       const created = run(() => new Function("event", `with (this.ownerDocument) with (this) {\n${code}\n}`));

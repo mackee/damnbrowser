@@ -72,6 +72,26 @@ b := &damnbrowser.Browser{Jar: jar, LocalStorage: storage}
 
 `json.Marshal(jar)` saves the cookies for the next run, and `json.Unmarshal(data, jar)` loads them. The same works for `storage`. The data includes session cookies and tokens, so whoever has it is logged in as you: protect it like a password. The jar also works with an `http.Client`.
 
+Iframes are empty unless you set `LoadFrames`. Then their documents load and run like in a browser, and talk to the page with `postMessage`. `Frame` returns one as a `Page` that you can operate:
+
+```go
+b := &damnbrowser.Browser{LoadFrames: true}
+p, err := b.Open(ctx, "https://example.com/checkout")
+if err != nil {
+	return err
+}
+defer p.Close()
+f, err := p.Frame("iframe#payment")
+if err != nil {
+	return err // also if the site does not allow it
+}
+if err := f.Fill("input[name=card]", number); err != nil {
+	return err
+}
+```
+
+An iframe can come from any site that allows it. `X-Frame-Options`, the `frame-ancestors` and `frame-src` of a Content-Security-Policy, the `sandbox` attribute and the rule against unencrypted content in encrypted pages apply as in browsers. In pages of another site, an iframe only gets cookies with `SameSite=None`, and a `localStorage` apart from that of its own site. Each iframe takes about 15 MB and 0.2 seconds more, and a page can have 32.
+
 Error pages open like any other page. Check the status if you need to tell them apart, for example to slow down when a site asks for it:
 
 ```go
@@ -91,7 +111,8 @@ To render or save what the page shows, use `Snapshot` instead of `HTML`. It retu
 - A page can go to another document up to 10 times during one call, as some pages reload themselves forever.
 - Going back in the history loads the document again, with a GET request even if it was the answer to a form.
 - `confirm()` and `prompt()` return as if the user had dismissed them. Files cannot be chosen, and there is no drag and drop.
-- Iframes are not loaded.
+- Documents in iframes cannot access each other's DOM, also if they have the same origin: `contentDocument` is null, and other windows only offer `postMessage`, `location` and what else browsers allow between origins. Messages can hold what structured clones can, but no `Blob` or `MessagePort`.
+- Iframes only load `http:` and `https:` URLs and `srcdoc`. The result of `HTML` and `Snapshot` does not include their documents; call it on the `Frame`. They have a history of their own, apart from that of the page. `Cross-Origin-Embedder-Policy` is not checked.
 - CSS files are not loaded. They are in `document.styleSheets`, but without rules. Constructed style sheets (`new CSSStyleSheet()`) are not supported.
 - Pages that share a `LocalStorage` see each other's changes, but get no `storage` events. `sessionStorage` and IndexedDB are not shared or saved.
 - `import()` in a classic script resolves relative paths against the page, not against the script.
@@ -101,7 +122,7 @@ To render or save what the page shows, use `Snapshot` instead of `HTML`. It retu
 
 - Pages cannot connect to loopback, link-local or private addresses unless you set `AllowPrivateNetwork`.
 - Always pass a context with a deadline. `WaitIdle` has a time limit, but a script in an endless loop runs until the context ends.
-- Each document has an interpreter of its own, limited to 1 GiB of memory. A page, script or response may be up to 64 MiB, and all modules of a document together up to 256 MiB.
+- Each document has an interpreter of its own, limited to 1 GiB of memory, or 512 MiB in an iframe. With `LoadFrames`, a page can therefore use much more in total. An iframe cannot take the page to another URL unless it has the same origin or you have just acted in it. A page, script or response may be up to 64 MiB, and all modules of a document together up to 256 MiB.
 - The same-origin policy is not enforced. A page can read any public URL that your process can reach, but not as the user who is logged in there: requests by scripts only carry cookies to the site of the page, and scripts only see the answer of another origin there if it allows that with CORS headers. Links and forms from other sites respect `SameSite`.
 - CORS preflight requests are only made for requests that carry cookies to another origin of the same site. A page can send any other request to any public URL, without cookies.
 
@@ -131,6 +152,7 @@ $ go run . -out out https://docsify.js.org/
 
 - `damnbrowser.go` runs the scripts of a document in order, resolves modules, decides when a page is idle, and blocks private addresses.
 - `navigate.go` goes from one document to the next and keeps the history.
+- `frames.go` runs the documents in iframes together with the page and passes messages between them, and `policy.go` decides which ones may load.
 - `network.go` makes all requests, `cookies.go` keeps the cookies, and `storage.go` keeps `localStorage`.
 - `actions.go` clicks, types and selects. What that does to the page is in `js/src`.
 - `js/src` is the page environment in TypeScript. It adds what [linkedom](https://github.com/WebReflection/linkedom), the DOM, lacks (location, history, XMLHttpRequest, observers and more) and corrects some of its behavior. `js/page.bundle.js` is the bundle that the package embeds.

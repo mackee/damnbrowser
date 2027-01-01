@@ -50,7 +50,10 @@ func (p *Page) act(action, selector string, args ...string) error {
 			return false, nil
 		}
 		var err error
-		obstacle, err = p.doc.eval(fmt.Sprintf("__browser.actions.%s(...%s)", action, list))
+		if p.frame != nil {
+			p.frame.acted = time.Now()
+		}
+		obstacle, err = p.eval(fmt.Sprintf("__browser.actions.%s(...%s)", action, list))
 		return obstacle == "" && err == nil, err
 	})
 	if err == nil && !done {

@@ -26,15 +26,15 @@ func TestOriginHeader(t *testing.T) {
 		want        string
 	}{
 		{sender{use: navigating}, "POST", "https://example.com/", ""},
-		{sender{navigating, page, false}, "GET", "https://other.com/", ""},
-		{sender{navigating, page, false}, "POST", "https://other.com/", "https://example.com"},
-		{sender{navigating, page, false}, "POST", "https://example.com/", "https://example.com"},
-		{sender{matching, page, false}, "GET", "https://example.com/", ""},
-		{sender{matching, page, false}, "HEAD", "https://other.com/", "https://example.com"},
-		{sender{matching, page, false}, "PUT", "https://example.com/", "https://example.com"},
-		{sender{including, page, false}, "GET", "https://other.com/", "https://example.com"},
-		{sender{omitting, page, false}, "GET", "https://other.com/", "https://example.com"},
-		{sender{embedding, page, false}, "GET", "https://other.com/", ""},
+		{sender{use: navigating, page: page, quiet: false}, "GET", "https://other.com/", ""},
+		{sender{use: navigating, page: page, quiet: false}, "POST", "https://other.com/", "https://example.com"},
+		{sender{use: navigating, page: page, quiet: false}, "POST", "https://example.com/", "https://example.com"},
+		{sender{use: matching, page: page, quiet: false}, "GET", "https://example.com/", ""},
+		{sender{use: matching, page: page, quiet: false}, "HEAD", "https://other.com/", "https://example.com"},
+		{sender{use: matching, page: page, quiet: false}, "PUT", "https://example.com/", "https://example.com"},
+		{sender{use: including, page: page, quiet: false}, "GET", "https://other.com/", "https://example.com"},
+		{sender{use: omitting, page: page, quiet: false}, "GET", "https://other.com/", "https://example.com"},
+		{sender{use: embedding, page: page, quiet: false}, "GET", "https://other.com/", ""},
 	} {
 		var got http.Header
 		tr := &transport{answer(func(r *http.Request) *http.Response {
@@ -77,7 +77,7 @@ func TestShares(t *testing.T) {
 
 // The page tells where it is, but only within its origin.
 func TestLocation(t *testing.T) {
-	d := &document{url: parseURL(t, "https://example.com/a")}
+	d := &document{site: parseURL(t, "https://example.com/a")}
 	for href, want := range map[string]string{
 		"https://example.com/b?c": "https://example.com/b?c", "https://other.com/": "https://example.com/a",
 		"http://example.com/": "https://example.com/a", "": "https://example.com/a", "https://example.com/%zz": "https://example.com/a",
@@ -222,7 +222,7 @@ func TestPreflight(t *testing.T) {
 			sent = true
 			return &http.Response{StatusCode: 200, Header: allow("", ""), Body: http.NoBody}
 		}), NewCookieJar()}
-		tr.cookies.store(page, "sid=1; domain=example.com")
+		tr.cookies.store(page, "sid=1; domain=example.com", false)
 		req, err := http.NewRequestWithContext(context.WithValue(t.Context(), senderKey{}, sender{use: tt.use, page: page}), tt.method, tt.url, strings.NewReader("x"))
 		if err != nil {
 			t.Fatal(err)
@@ -340,7 +340,8 @@ func TestFetchPrivate(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the server was reached") }))
 	defer srv.Close()
 	// A page at a public address, without loading one.
-	p := &Page{client: new(Browser).client(NewCookieJar()), doc: &document{url: parseURL(t, "https://example.com/")}}
+	p := &Page{client: new(Browser).client(NewCookieJar())}
+	p.doc = &document{page: p, site: parseURL(t, "https://example.com/")}
 	if _, _, err := p.Fetch(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "not allowed") {
 		t.Errorf("got %v", err)
 	}
