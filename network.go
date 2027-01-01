@@ -26,6 +26,7 @@ const (
 	including             // fetch with credentials: "include"
 	matching              // fetch with credentials: "same-origin", or loads a script
 	omitting              // fetch with credentials: "omit"
+	embedding             // loads an image, style sheet or font that the page shows but cannot read
 )
 
 // sender is the document that makes a request.
@@ -45,7 +46,7 @@ type senderKey struct{}
 // agent as a whole goes to that site. A chain of redirects that has left the
 // page's origin or site is not trusted again when it returns.
 func (s sender) trusts(chain []*url.URL) bool {
-	near := map[use]func(a, b *url.URL) bool{including: sameSite, matching: sameOrigin}[s.use]
+	near := map[use]func(a, b *url.URL) bool{including: sameSite, embedding: sameSite, matching: sameOrigin}[s.use]
 	if near == nil {
 		return s.use == navigating
 	}
@@ -127,7 +128,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	urls := chain(req)
 	trusted := s.trusts(urls)
 	// foreign is set if a response is for the page only if the server says so.
-	foreign := s.use != navigating && slices.ContainsFunc(urls, func(u *url.URL) bool { return !sameOrigin(s.page, u) })
+	foreign := s.use != navigating && s.use != embedding && slices.ContainsFunc(urls, func(u *url.URL) bool { return !sameOrigin(s.page, u) })
 	if s.page != nil && (!isSafe(req.Method) || foreign) {
 		set("Origin", s.origin(urls))
 	}
@@ -257,11 +258,34 @@ func (p *Page) get(s sender, u string) ([]byte, *http.Response, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return p.read(s, req)
+	return p.read(p.ctx, s, req)
 }
 
-func (p *Page) read(s sender, req *http.Request) ([]byte, *http.Response, error) {
-	res, err := p.do(p.ctx, s, p.client, req)
+// Fetch loads an image, style sheet or font for the page, for example to render its
+// Snapshot, and returns the body and its Content-Type. The request is like one that the
+// page causes by showing the file: it has the page's user agent and referrer, carries
+// cookies only to the site of the page, and cannot reach private addresses unless the
+// Browser allows it. The URL must be absolute. A status other than 2xx is an error.
+//
+// Unlike the other methods, Fetch may be called from several goroutines at once, but not
+// during a call of another method.
+func (p *Page) Fetch(ctx context.Context, url string) (body []byte, contentType string, err error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", err)
+	}
+	body, res, err := p.read(ctx, sender{use: embedding, page: p.doc.url}, req)
+	if err != nil {
+		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", err)
+	}
+	if res.StatusCode/100 != 2 {
+		return nil, "", fmt.Errorf("damnbrowser: fetch %s: %s", url, res.Status)
+	}
+	return body, res.Header.Get("Content-Type"), nil
+}
+
+func (p *Page) read(ctx context.Context, s sender, req *http.Request) ([]byte, *http.Response, error) {
+	res, err := p.do(ctx, s, p.client, req)
 	if err != nil {
 		return nil, nil, err
 	}

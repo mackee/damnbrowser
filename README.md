@@ -82,7 +82,7 @@ if p.StatusCode() == http.StatusTooManyRequests {
 
 To turn the page into Markdown, pass the HTML to a library such as [go-readability](https://github.com/mackee/go-readability).
 
-To render or save what the page shows, use `Snapshot` instead of `HTML`. It returns HTML that looks the same without the scripts of the page: it includes the CSS rules that scripts inserted, what is entered in forms, and shadow trees.
+To render or save what the page shows, use `Snapshot` instead of `HTML`. It returns HTML that looks the same without the scripts of the page: it includes the CSS rules that scripts inserted, what is entered in forms, and shadow trees. `Fetch` loads the images, style sheets and fonts that it refers to, as the page would: with its cookies, and not from private addresses.
 
 ## Limitations
 

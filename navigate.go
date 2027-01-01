@@ -137,7 +137,7 @@ func (p *Page) load(nav navigation) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	body, res, err := p.read(s, req)
+	body, res, err := p.read(p.ctx, s, req)
 	if err != nil {
 		// The error of the client names the whole URL, which can hold form values.
 		if e := (*url.Error)(nil); !nav.user && errors.As(err, &e) {

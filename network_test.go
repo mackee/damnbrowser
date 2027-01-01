@@ -2,11 +2,14 @@ package damnbrowser
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -31,6 +34,7 @@ func TestOriginHeader(t *testing.T) {
 		{sender{matching, page, false}, "PUT", "https://example.com/", "https://example.com"},
 		{sender{including, page, false}, "GET", "https://other.com/", "https://example.com"},
 		{sender{omitting, page, false}, "GET", "https://other.com/", "https://example.com"},
+		{sender{embedding, page, false}, "GET", "https://other.com/", ""},
 	} {
 		var got http.Header
 		tr := &transport{answer(func(r *http.Request) *http.Response {
@@ -164,7 +168,7 @@ func TestRedirectChains(t *testing.T) {
 		if got := (sender{page: page}).origin(urls); got != tt.origin {
 			t.Errorf("%v: Origin is %q, want %q", tt.chain, got, tt.origin)
 		}
-		for use, want := range map[use]bool{including: tt.including, matching: tt.matching, omitting: false, navigating: true} {
+		for use, want := range map[use]bool{including: tt.including, embedding: tt.including, matching: tt.matching, omitting: false, navigating: true} {
 			if got := (sender{use: use, page: page}).trusts(urls); got != want {
 				t.Errorf("%v: trusts for use %v is %v", tt.chain, use, got)
 			}
@@ -273,5 +277,71 @@ func TestArrive(t *testing.T) {
 		if state := string(v.Entries[v.Index].State); (state == "null") != (tt.to == other) {
 			t.Errorf("entry %d to %s: state %s", tt.index, tt.to, state)
 		}
+	}
+}
+
+func TestFetch(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Set-Cookie", "login=1; SameSite=Strict")
+		case "/missing":
+			w.WriteHeader(http.StatusNotFound)
+		case "/long":
+			w.Write(make([]byte, maxBody+1))
+		case "/slow":
+			<-r.Context().Done()
+		default:
+			w.Header().Set("Content-Type", "image/png")
+			fmt.Fprintf(w, "%s|%s|%s|%s", r.Header.Get("Cookie"), r.Header.Get("Referer"), r.Header.Get("Origin"), r.UserAgent())
+		}
+	})
+	srv, sibling := httptest.NewServer(h), httptest.NewServer(h)
+	defer srv.Close()
+	defer sibling.Close()
+	defer func(n int64) { maxBody = n }(maxBody)
+	maxBody = 1000
+	p, err := (&Browser{AllowPrivateNetwork: true, UserAgent: "me"}).Open(t.Context(), srv.URL+"/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+
+	// The two servers are different origins of one site, and localhost is another.
+	// They do not allow the page to read anything.
+	var wg sync.WaitGroup
+	for url, want := range map[string]string{
+		srv.URL + "/a.png":     "login=1|" + srv.URL + "/||me",
+		sibling.URL + "/a.png": "login=1|" + srv.URL + "/||me",
+		strings.Replace(sibling.URL, "127.0.0.1", "localhost", 1) + "/a.png": "|" + srv.URL + "/||me",
+	} {
+		wg.Go(func() {
+			body, contentType, err := p.Fetch(t.Context(), url)
+			if err != nil || string(body) != want || contentType != "image/png" {
+				t.Errorf("%s: got %q, %q, %v, want %q", url, body, contentType, err, want)
+			}
+		})
+	}
+	wg.Wait()
+
+	for _, url := range []string{srv.URL + "/missing", srv.URL + "/long", "/a.png", "file:///etc/hosts", ":"} {
+		if body, _, err := p.Fetch(t.Context(), url); err == nil || body != nil {
+			t.Errorf("%s: got %q, %v", url, body, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, _, err := p.Fetch(ctx, srv.URL+"/slow"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the context does not stop a fetch: %v", err)
+	}
+}
+
+func TestFetchPrivate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the server was reached") }))
+	defer srv.Close()
+	// A page at a public address, without loading one.
+	p := &Page{client: new(Browser).client(NewCookieJar()), doc: &document{url: parseURL(t, "https://example.com/")}}
+	if _, _, err := p.Fetch(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), "not allowed") {
+		t.Errorf("got %v", err)
 	}
 }

@@ -110,6 +110,16 @@ func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
 	if p.agent == "" {
 		p.agent = defaultUserAgent
 	}
+	p.client = b.client(p.cookies)
+	if err := p.visitURL(pageURL); err != nil {
+		p.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+// client returns the client for all requests of a page.
+func (b *Browser) client(jar *CookieJar) *http.Client {
 	dialer := &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
@@ -120,15 +130,10 @@ func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
 		}
 		return nil
 	}}
-	p.client = &http.Client{
-		Transport:     &transport{&http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true}, p.cookies},
+	return &http.Client{
+		Transport:     &transport{&http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true}, jar},
 		CheckRedirect: follow,
 	}
-	if err := p.visitURL(pageURL); err != nil {
-		p.Close()
-		return nil, err
-	}
-	return p, nil
 }
 
 func orDefault(d, def time.Duration) time.Duration {
@@ -252,7 +257,8 @@ func (p *Page) HTML() (string, error) { return p.doc.eval("__browser.html()") }
 // as in the page.
 //
 // The HTML is not safe to show in a browser if you do not trust the page: event handler
-// attributes are still there.
+// attributes, javascript: URLs and the srcdoc of iframes are still there. Fetch loads the
+// files that it refers to.
 func (p *Page) Snapshot() (string, error) { return p.doc.eval("__browser.snapshot()") }
 
 // Eval runs src in the page and returns its value converted to a string.
