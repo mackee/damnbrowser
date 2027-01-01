@@ -242,3 +242,24 @@ test("createElement ignores the case of ASCII letters", () => {
   expect(document.createElementNS("urn:x", "Ab").localName).toBe("Ab");
   expect(document.createElement("Ab").localName).toBe("ab");
 });
+
+test("nodes that have a constructor", () => {
+  const { win, document } = openPage();
+  const { Text, Comment, DocumentFragment } = win as unknown as typeof globalThis;
+  const made = [new Text(), new Text("a"), new Text(1 as unknown as string), new Comment(), new Comment("b")];
+  expect(made.map((node) => [node.nodeType, node.data])).toEqual([[3, ""], [3, "a"], [3, "1"], [8, ""], [8, "b"]]);
+
+  const fragment = new DocumentFragment();
+  fragment.append(new Text("x"), document.createElement("b"));
+  expect(fragment.ownerDocument).toBe(document);
+  document.body.replaceChildren(fragment);
+  expect(document.body.innerHTML).toBe("x<b></b>");
+
+  class Special extends Text {}
+  const special = new Special("s");
+  expect(special).toBeInstanceOf(Special);
+  expect(special.data).toBe("s");
+  expect(document.createTextNode("")).toBeInstanceOf(Text);
+  expect(new Text().constructor).toBe(Text);
+  expect(() => (Text as unknown as () => void)()).toThrow(TypeError);
+});

@@ -46,6 +46,16 @@ test("mousedown can keep the focus where it is", () => {
   expect(document.activeElement).toBe(document.body);
 });
 
+test("without its default action, pointerdown is not followed by mouse events", () => {
+  const { click, document, log, $ } = watch("<input id=i><button id=b></button>", "pointerdown", "mousedown", "pointerup", "mouseup", "click");
+  click("#i");
+  log.length = 0;
+  $("#b").addEventListener("pointerdown", (e) => e.preventDefault());
+  click("#b");
+  expect(log).toEqual(["pointerdown#b", "pointerup#b", "click#b"]);
+  expect(document.activeElement).toBe($("#i"));
+});
+
 test("a click ends when its first half removes or disables the element", () => {
   const { click, log, $ } = watch("<button id=a></button><button id=b></button>", "click");
   $("#a").addEventListener("pointerdown", () => $("#a").remove());

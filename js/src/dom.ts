@@ -13,6 +13,7 @@ export function installDOM({ win, document }: Page): void {
   installTokenList(document);
   installStylePriority(document);
   installCreateElement(document);
+  installConstructors(win, document);
   installEventDefaults(win);
   installCustomElementChecks(win);
   define(document, "implementation", {
@@ -41,6 +42,27 @@ function installCreateElement(document: Document): void {
       exact = false;
     }
   });
+}
+
+/** linkedom only makes these nodes with the methods of document. */
+function installConstructors(win: Win, document: Document): void {
+  const create: Record<string, (data?: unknown) => object> = {
+    Text: (data = "") => document.createTextNode(String(data)),
+    Comment: (data = "") => document.createComment(String(data)),
+    DocumentFragment: () => document.createDocumentFragment(),
+  };
+  for (const [name, make] of Object.entries(create)) {
+    const Class = Reflect.get(win, name) as { prototype: object };
+    define(win, name, new Proxy(Class as new () => object, {
+      construct(_, [data], target) {
+        const node = make(data);
+        // A subclass.
+        if (target.prototype !== Class.prototype) Object.setPrototypeOf(node, target.prototype as object);
+        return node;
+      },
+    }));
+    define(Class.prototype, "constructor", Reflect.get(win, name));
+  }
 }
 
 /** linkedom lets listeners cancel events that cannot be canceled. */

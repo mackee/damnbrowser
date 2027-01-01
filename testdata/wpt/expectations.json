@@ -1249,12 +1249,14 @@
 			"disconnected form should not submit",
 			"disconnected radio should be checked",
 			"disconnected radio should be checked from dispatchEvent(new MouseEvent('click'))",
+			"look at parents only when event bubbles",
+			"look at parents when event bubbles",
 			"pick the first with activation behavior \u003ca href\u003e",
 			"pick the first with activation behavior \u003cinput type=checkbox\u003e",
 			"pick the first with activation behavior \u003cinput type=radio\u003e",
 			"submit button that morphed from checkbox should not activate"
 		],
-		"fail": 10
+		"fail": 8
 	},
 	"dom/events/Event-dispatch-detached-click.html": {
 		"pass": [
@@ -2632,7 +2634,10 @@
 		"fail": 3
 	},
 	"dom/nodes/DocumentFragment-constructor.html": {
-		"fail": 2
+		"pass": [
+			"Create a valid document DocumentFragment",
+			"Sets the owner document to the current global object associated document"
+		]
 	},
 	"dom/nodes/DocumentFragment-getElementById.html": {
 		"pass": [
@@ -4553,7 +4558,9 @@
 		"fail": 4
 	},
 	"dom/nodes/insertion-removing-steps/Node-append-form-and-script-from-fragment.html": {
-		"fail": 1
+		"pass": [
+			"When adding a script+form in a fragment and the form matches an associated element, the script that checks whether the button is associated to the form should run after inserting the form"
+		]
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-and-button-from-div.html": {
 		"fail": 1
@@ -4571,7 +4578,11 @@
 		"fail": 1
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-and-style.html": {
-		"fail": 5
+		"pass": [
+			"An earlier-inserted \u003cscript\u003e synchronously observes a later-inserted \u003cstyle\u003e (via a DocumentFragment) being applied",
+			"An earlier-inserted \u003cscript\u003e synchronously observes a later-inserted \u003cstyle\u003e (via a div) being applied"
+		],
+		"fail": 3
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-in-script.html": {
 		"fail": 1

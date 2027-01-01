@@ -138,10 +138,11 @@ export function createActions({ win, document }: Page, focus: Focus, forms: Form
       const element = find(selector);
       if (typeof element === "string") return element;
       hover(element);
-      point(element, "pointerdown", { buttons: 1 });
-      if (point(element, "mousedown", { buttons: 1, detail: 1 })) focus.move(ancestors(element).find(isFocusable) as HTMLElement | undefined);
+      // A page that cancels pointerdown gets no mouse events until the button is up, and the focus stays.
+      const mouse = point(element, "pointerdown", { buttons: 1 });
+      if (mouse && point(element, "mousedown", { buttons: 1, detail: 1 })) focus.move(ancestors(element).find(isFocusable) as HTMLElement | undefined);
       point(element, "pointerup");
-      point(element, "mouseup", { detail: 1 });
+      if (mouse) point(element, "mouseup", { detail: 1 });
       // Pressing the button may have removed the element or disabled it.
       if (element.isConnected && !isDisabled(element)) point(element, "click", { detail: 1 });
       return "";
