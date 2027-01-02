@@ -12,9 +12,9 @@
 // the test if it cannot. So they have to be called from the goroutine of the
 // test, and return no errors.
 //
-// The pages have no layout. An element is visible unless it or an element around
+// Unless Config.Layout is set, the pages have no layout. An element is then visible unless it or an element around
 // it has the hidden attribute, is a closed dialog or details, or hides itself in
-// its style attribute. Rules in stylesheets do not count, nor does whether
+// its style attribute. Rules in style sheets do not count, nor does whether
 // something covers the element.
 package damntest
 
@@ -43,6 +43,10 @@ type Config struct {
 	Browser *damnbrowser.Browser
 	// Timeout is how long each method waits. Zero means 5s.
 	Timeout time.Duration
+	// Layout makes ExpectVisible and ExpectHidden see what style sheets hide, and
+	// actions fail if something covers the element. Without one, pages have no
+	// layout.
+	Layout Layout
 }
 
 // Page is a page under test.
@@ -50,6 +54,7 @@ type Page struct {
 	t       testing.TB
 	page    *damnbrowser.Page
 	timeout time.Duration
+	layout  Layout
 }
 
 // Open opens a page with the default settings. It is closed when the test ends.
@@ -76,11 +81,20 @@ func (c Config) Open(t testing.TB, url string) *Page {
 		t.Fatalf("Open(%q): %v", url, err)
 	}
 	t.Cleanup(page.Close)
-	return &Page{t: t, page: page, timeout: c.Timeout}
+	return &Page{t: t, page: page, timeout: c.Timeout, layout: c.Layout}
 }
 
 // Browser returns the page for what this package does not cover.
 func (p *Page) Browser() *damnbrowser.Page { return p.page }
+
+// WithoutLayout returns the same page without Config.Layout. Use it for menus,
+// tooltips and the like that a script puts next to another element. Scripts
+// measure every element as zero, so the layout has them in the wrong place.
+func (p *Page) WithoutLayout() *Page {
+	q := *p
+	q.layout = nil
+	return &q
+}
 
 // WithTimeout returns the same page with another timeout, for a step that takes
 // longer: page.WithTimeout(30*time.Second).ExpectURL("/done").
@@ -125,7 +139,7 @@ func (p *Page) Frame(selector string) *Page {
 	if err != nil {
 		p.t.Fatalf("Frame(%q): %v", selector, err)
 	}
-	return &Page{t: p.t, page: f, timeout: p.timeout}
+	return &Page{t: p.t, page: f, timeout: p.timeout, layout: p.layout}
 }
 
 // ExpectURL waits until the page is at a URL, which may be relative to the

@@ -11,12 +11,14 @@ const EMPTY = /^(script|noscript|template|iframe|noembed|noframes)$/;
 /** What a parser takes for one name. */
 const NAME = /^[^\s"'<>/=\0]+$/;
 const TAG = /^[a-z][^\s/>\0]*$/i;
+/** The attribute of the element that the caller wants to find again. */
+const MARK = "data-damnbrowser-marked";
 const SVG = "http://www.w3.org/2000/svg";
 
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\xa0": "&nbsp;" };
 const escape = (text: string): string => text.replace(/[&<>"\xa0]/g, (c) => ENTITIES[c]!);
 
-export function installSnapshot({ win, document, baseURL }: Page, sheetOf: ReturnType<typeof installSheets>): () => string {
+export function installSnapshot({ win, document, baseURL }: Page, sheetOf: ReturnType<typeof installSheets>): (marked?: Element) => string {
   // element.shadowRoot hides closed trees.
   const shadows = new WeakMap<Element, { root: ShadowRoot; mode: string }>();
   const { attachShadow } = win.Element.prototype;
@@ -28,7 +30,7 @@ export function installSnapshot({ win, document, baseURL }: Page, sheetOf: Retur
     return root;
   });
 
-  return () => {
+  return (marked) => {
     const base = document.querySelector("base[href]");
     const selected = new Map<Element, Set<Element>>();
     const isSelected = (option: Element): boolean => {
@@ -41,6 +43,7 @@ export function installSnapshot({ win, document, baseURL }: Page, sheetOf: Retur
     const attributesOf = (element: Element): Map<string, string> => {
       const attributes = new Map([...element.attributes].map(({ name, value }) => [name, value]));
       const flag = (name: string, on: boolean) => { if (on) attributes.set(name, ""); else attributes.delete(name); };
+      if (element === marked) attributes.set(MARK, "");
       if (element === base) attributes.set("href", baseURL());
       if (element.localName === "option") flag("selected", isSelected(element));
       if (isCheckable(element)) flag("checked", isChecked(element));

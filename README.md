@@ -118,7 +118,7 @@ func TestLogin(t *testing.T) {
 }
 ```
 
-Each method waits up to 5 seconds until it can succeed, and ends the test with a message if it cannot. `Config` changes the timeout and lets tests share a login. As there is no layout, these tests cannot notice that something is covered, off the screen or hidden by a stylesheet, so keep some tests in a real browser for that.
+Each method waits up to 5 seconds until it can succeed, and ends the test with a message if it cannot. `Config` changes the timeout and lets tests share a login. As there is no layout, these tests cannot notice that something is covered, off the screen or hidden by a stylesheet. `Config.Layout` accepts a layout engine that adds this. Otherwise keep some tests in a real browser for that.
 
 ## Limitations
 

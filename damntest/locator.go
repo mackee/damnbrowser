@@ -206,10 +206,35 @@ func (l *Locator) Count() int {
 }
 
 // ExpectVisible waits until the element is there and visible.
-func (l *Locator) ExpectVisible() { l.p.t.Helper(); l.expect("ExpectVisible()", "visible", "", "") }
+func (l *Locator) ExpectVisible() {
+	l.p.t.Helper()
+	call := "expect(" + quote(l.chain) + `, "visible")`
+	l.p.attempt(l.String()+".ExpectVisible()", false, func() (string, error) {
+		obstacle, err := l.p.locators(call)
+		if err != nil || obstacle != "" || l.p.layout == nil {
+			return obstacle, err
+		}
+		return l.measure(shown)
+	})
+}
 
 // ExpectHidden waits until the element is hidden or not there.
-func (l *Locator) ExpectHidden() { l.p.t.Helper(); l.expect("ExpectHidden()", "hidden", "", "") }
+func (l *Locator) ExpectHidden() {
+	l.p.t.Helper()
+	call := "expect(" + quote(l.chain) + `, "hidden")`
+	l.p.attempt(l.String()+".ExpectHidden()", false, func() (string, error) {
+		obstacle, err := l.p.locators(call)
+		if err != nil || obstacle == "" || l.p.layout == nil {
+			return obstacle, err
+		}
+		visible := false
+		hindrance, err := l.measure(func(b Box) string { visible = b.Visible; return "" })
+		if err != nil || hindrance != "" || visible {
+			return obstacle, err
+		}
+		return "", nil
+	})
+}
 
 // ExpectEnabled waits until the element is there and not disabled.
 func (l *Locator) ExpectEnabled() { l.p.t.Helper(); l.expect("ExpectEnabled()", "enabled", "", "") }
@@ -270,7 +295,21 @@ func (l *Locator) act(method, action string, args ...string) {
 	l.p.t.Helper()
 	list := quote(append([]string{}, args...))
 	call := fmt.Sprintf("act(%s, (target) => __browser.actions.%s(target, ...%s))", quote(l.chain), action, list)
-	l.p.attempt(l.String()+"."+method, true, func() (string, error) { return l.p.locators(call) })
+	l.p.attempt(l.String()+"."+method, true, func() (string, error) { return l.try(action, call) })
+}
+
+// try does an action unless the layout shows an obstacle.
+func (l *Locator) try(action, call string) (obstacle string, err error) {
+	if l.p.layout != nil {
+		check := shown
+		if action == "click" {
+			check = clickable
+		}
+		if obstacle, err := l.measure(check); err != nil || obstacle != "" {
+			return obstacle, err
+		}
+	}
+	return l.p.locators(call)
 }
 
 // toggle clicks the element unless it is in the state, and waits for the state.
@@ -283,7 +322,7 @@ func (l *Locator) toggle(method, state string) {
 		if err != nil || obstacle == "" || clicked {
 			return obstacle, err
 		}
-		hindrance, err := l.p.locators(fmt.Sprintf("act(%s, (target) => __browser.actions.click(target))", chain))
+		hindrance, err := l.try("click", fmt.Sprintf("act(%s, (target) => __browser.actions.click(target))", chain))
 		if err != nil || hindrance != "" {
 			return hindrance, err
 		}

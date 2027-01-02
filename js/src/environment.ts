@@ -41,7 +41,7 @@ export interface Environment {
   pending(): number;
   html(): string;
   /** The HTML that looks the same without scripts. */
-  snapshot(): string;
+  snapshot(marked?: Element): string;
   runScript(index: number, code: string, url: string): void;
   /** Fires the events that follow the scripts of the page: those before its iframes have loaded, those after that, or all. */
   ready(stage?: "interactive" | "complete"): void;
@@ -104,7 +104,7 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
     frames,
     pending: () => page.activity.pending,
     html: () => withoutNUL(document.documentElement.outerHTML),
-    snapshot: () => withoutNUL(snapshot()),
+    snapshot: (marked) => withoutNUL(snapshot(marked)),
     runScript: (index, code, src) => scripts.runParsed(index, code, src),
     ready(stage) {
       const state = (value: DocumentReadyState) => {
