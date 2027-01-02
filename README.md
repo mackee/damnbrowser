@@ -104,6 +104,22 @@ To turn the page into Markdown, pass the HTML to a library such as [go-readabili
 
 To render or save what the page shows, use `Snapshot` instead of `HTML`. It returns HTML that looks the same without the scripts of the page: it includes the CSS rules that scripts inserted, what is entered in forms, and shadow trees. `Fetch` loads the images, style sheets and fonts that it refers to, as the page would: with its cookies, and not from private addresses.
 
+## End-to-end tests
+
+The package `damntest` writes tests in the style of Playwright, as plain Go tests and without a browser:
+
+```go
+func TestLogin(t *testing.T) {
+	page := damntest.Open(t, server.URL+"/login")
+	page.GetByLabel("Email").Fill("alice@example.com")
+	page.GetByRole("button", "Log in").Click()
+	page.ExpectURL("/")
+	page.GetByText("Welcome, Alice").ExpectVisible()
+}
+```
+
+Each method waits up to 5 seconds until it can succeed, and ends the test with a message if it cannot. `Config` changes the timeout and lets tests share a login. As there is no layout, these tests cannot notice that something is covered, off the screen or hidden by a stylesheet, so keep some tests in a real browser for that.
+
 ## Limitations
 
 - There is no layout. Elements have no size, and everything counts as visible. Pages that measure elements before they show content may come out incomplete, and actions also reach hidden elements.

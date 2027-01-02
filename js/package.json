@@ -2,7 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc && esbuild src/main.ts --bundle --minify --keep-names --format=iife --target=firefox140 --outfile=page.bundle.js",
+    "build": "tsc && esbuild src/main.ts --bundle --minify --keep-names --format=iife --target=firefox140 --outfile=page.bundle.js && esbuild src/locator-main.ts --bundle --minify --keep-names --format=iife --target=firefox140 --outfile=../damntest/locator.bundle.js",
     "test": "vitest run",
     "mutation": "stryker run"
   },

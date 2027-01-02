@@ -562,3 +562,12 @@ test("selectors about the focus and the state", () => {
   expect(document.querySelectorAll("input[id]:not(:focus)").length).toBe(1);
   expect(() => document.querySelector(":focus-unknown")).toThrow();
 });
+
+test("a function can choose the element of an action", () => {
+  const { env, document } = openPage("<button disabled></button><input>");
+  const { actions } = env;
+  expect(actions.fill(() => document.querySelector("input")!, "a")).toBe("");
+  expect(document.querySelector("input")!.value).toBe("a");
+  expect(actions.click(() => "not yet")).toBe("not yet");
+  expect(actions.click(() => document.querySelector("button")!)).toBe("the element is disabled");
+});

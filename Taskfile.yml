@@ -21,7 +21,7 @@ tasks:
     deps: [deps]
     dir: js
     sources: [src/**/*.ts, test/**/*.ts, "*.config.ts", tsconfig.json, package.json, package-lock.json]
-    generates: [page.bundle.js]
+    generates: [page.bundle.js, ../damntest/locator.bundle.js]
     cmd: npm run build
 
   test:

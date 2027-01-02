@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/mackee/damnbrowser/internal/bridge"
 )
 
 // actionWait is how long an action waits until it can happen.
@@ -40,27 +42,46 @@ func (p *Page) act(action, selector string, args ...string) error {
 	if err != nil {
 		return err
 	}
-	var obstacle string
-	started := false
-	done, err := p.drive(20*time.Millisecond, actionWait, func() (bool, error) {
-		// Libraries such as jQuery add their listeners in a timer after the page
-		// has loaded, so timers that are due come first.
-		if !started {
-			started = true
-			return false, nil
-		}
-		var err error
-		if p.frame != nil {
-			p.frame.acted = time.Now()
-		}
-		obstacle, err = p.eval(fmt.Sprintf("__browser.actions.%s(...%s)", action, list))
-		return obstacle == "" && err == nil, err
+	obstacle, err := p.attempt(true, actionWait, func() (string, error) {
+		return p.eval(fmt.Sprintf("__browser.actions.%s(...%s)", action, list))
 	})
-	if err == nil && !done {
+	if err == nil && obstacle != "" {
 		err = fmt.Errorf("%s after %s", obstacle, actionWait)
 	}
 	if err != nil {
 		return fmt.Errorf("damnbrowser: %s %s: %w", action, selector, err)
 	}
 	return nil
+}
+
+// attempt drives the page until try returns no obstacle, and returns the last
+// obstacle if that does not happen within maxWait. It is acting if try does what
+// a user does.
+func (p *Page) attempt(acting bool, maxWait time.Duration, try func() (obstacle string, err error)) (string, error) {
+	obstacle := "the page is still loading"
+	started := false
+	done, err := p.drive(20*time.Millisecond, maxWait, func() (bool, error) {
+		// Libraries such as jQuery add their listeners in a timer after the page
+		// has loaded, so timers that are due come first.
+		if acting && !started {
+			started = true
+			return false, nil
+		}
+		if acting && p.frame != nil {
+			p.frame.acted = time.Now()
+		}
+		var err error
+		obstacle, err = try()
+		return obstacle == "" && err == nil, err
+	})
+	if err != nil || done {
+		return "", err
+	}
+	return obstacle, nil
+}
+
+func init() {
+	bridge.Attempt = func(page any, acting bool, maxWait time.Duration, try func() (string, error)) (string, error) {
+		return page.(*Page).attempt(acting, maxWait, try)
+	}
 }

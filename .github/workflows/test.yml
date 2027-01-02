@@ -17,8 +17,8 @@ jobs:
         with:
           aqua_version: v2.66.1
       - run: task test
-      - name: Check that the bundle is up to date
-        run: git diff --exit-code js/page.bundle.js
+      - name: Check that the bundles are up to date
+        run: git diff --exit-code js/page.bundle.js damntest/locator.bundle.js
       - run: task lint
       - run: task audit
 

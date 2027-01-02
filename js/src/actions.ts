@@ -11,11 +11,14 @@ import type { Page } from "./page.js";
  * an empty string once done. It throws if waiting cannot help.
  */
 export interface Actions {
-  click(selector: string): string;
-  fill(selector: string, text: string): string;
-  press(selector: string, key: string): string;
-  select(selector: string, ...options: string[]): string;
+  click(target: Target): string;
+  fill(target: Target, text: string): string;
+  press(target: Target, key: string): string;
+  select(target: Target, ...options: string[]): string;
 }
+
+/** A CSS selector, or a function that returns the element or why there is none. */
+export type Target = string | (() => Element | string);
 
 /** The keyCode of keys that do not type a character. */
 const KEYS: Record<string, number> = {
@@ -34,10 +37,10 @@ export function createActions({ win, document }: Page, focus: Focus, forms: Form
   const DISABLED = "the element is disabled";
   let hovered: Element | undefined;
 
-  const find = (selector: string): HTMLElement | string => {
-    const element = document.querySelector<HTMLElement>(selector);
-    if (!element) return "no element matches";
-    return isDisabled(element) ? DISABLED : element;
+  const find = (target: Target): HTMLElement | string => {
+    const element = typeof target === "function" ? target() : document.querySelector(target) ?? "no element matches";
+    if (typeof element === "string") return element;
+    return isDisabled(element) ? DISABLED : element as HTMLElement;
   };
   const ancestors = (element: Element | undefined): Element[] => {
     const out: Element[] = [];
@@ -134,8 +137,8 @@ export function createActions({ win, document }: Page, focus: Focus, forms: Form
   };
 
   return {
-    click(selector) {
-      const element = find(selector);
+    click(target) {
+      const element = find(target);
       if (typeof element === "string") return element;
       hover(element);
       // A page that cancels pointerdown gets no mouse events until the button is up, and the focus stays.
@@ -148,8 +151,8 @@ export function createActions({ win, document }: Page, focus: Focus, forms: Form
       return "";
     },
 
-    fill(selector, text) {
-      const element = find(selector);
+    fill(target, text) {
+      const element = find(target);
       if (typeof element === "string") return element;
       const editable = isEditingHost(element);
       if (!editable && !takesValue(element)) throw new TypeError(`a ${describe(element)} cannot be filled`);
@@ -167,9 +170,9 @@ export function createActions({ win, document }: Page, focus: Focus, forms: Form
       return "";
     },
 
-    press(selector, key) {
+    press(target, key) {
       if ([...key].length !== 1 && !(key in KEYS)) throw new TypeError(`unknown key ${JSON.stringify(key)}`);
-      const element = find(selector);
+      const element = find(target);
       if (typeof element === "string") return element;
       focus.move(element);
       const code = KEYS[key] ?? (/^[a-z\d ]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : 0);
@@ -190,13 +193,13 @@ export function createActions({ win, document }: Page, focus: Focus, forms: Form
         else if (active && types) type(active, key);
       }
       const released = fire("keyup", code);
-      const target = focus.element;
-      if (key === " " && proceeds && released && target && target === active && (isButton(target) || /^(checkbox|radio)$/.test(typeOf(target)))) target.click();
+      const focused = focus.element;
+      if (key === " " && proceeds && released && focused && focused === active && (isButton(focused) || /^(checkbox|radio)$/.test(typeOf(focused)))) focused.click();
       return "";
     },
 
-    select(selector, ...options) {
-      const element = find(selector);
+    select(target, ...options) {
+      const element = find(target);
       if (typeof element === "string") return element;
       if (element.localName !== "select") throw new TypeError(`a ${describe(element)} has no options`);
       if (options.length !== 1 && !element.hasAttribute("multiple")) throw new TypeError("the element takes exactly one option");
