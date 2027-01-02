@@ -43,6 +43,7 @@ const host: Host = {
   fetchText: take("script"),
   parse: take("parse"),
   importModule: (src) => import(moduleName(src)),
+  evaluate: take("evaluate"),
   navigate: (request: Navigation) => navigate(JSON.stringify(request)),
   cookies: take("cookies"),
   setCookie: take("setCookie"),

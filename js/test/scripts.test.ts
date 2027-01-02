@@ -41,6 +41,24 @@ test("a running script is document.currentScript", () => {
   expect(document.currentScript).toBeNull();
 });
 
+test("scripts share declarations unless they hide what is built in", () => {
+  const evaluate = vi.fn();
+  const { env, document } = openPage("<script></script>", { evaluate });
+  const shared = (code: string) => {
+    evaluate.mockClear();
+    env.runScript(0, code, "https://example.com/s.js");
+    return evaluate.mock.calls.length === 1;
+  };
+  expect(["const a = 1", "let Mapped = 1", "class C {}", "var x = Map", "const { a, b: c } = {}", "0"].map(shared)).toEqual([true, true, true, true, true, true]);
+  expect(evaluate).toHaveBeenLastCalledWith("0\n//# sourceURL=https://example.com/s.js");
+  expect(["class Map {}", "0;const  Set = 1", "let\nURL", "const { a, Promise } = {}", "const{Map:m}={}"].map(shared)).toEqual([false, false, false, false, false]);
+  const inline = document.createElement("script");
+  inline.textContent = "const a = 1";
+  evaluate.mockClear();
+  document.body.append(inline);
+  expect(evaluate).not.toHaveBeenCalled();
+});
+
 type Insert = (parent: Element, node: Node, reference: Element) => void;
 const INSERTIONS: Record<string, Insert> = {
   appendChild: (p, n) => p.appendChild(n),

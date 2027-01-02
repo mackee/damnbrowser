@@ -153,6 +153,7 @@ page.ExpectURL("/edit")
 - Files cannot be chosen, and there is no drag and drop.
 - Documents in iframes cannot access each other's DOM, also if they have the same origin: `contentDocument` is null, and other windows only offer `postMessage`, `location` and what else browsers allow between origins. Messages can hold what structured clones can, but no `Blob` or `MessagePort`.
 - Iframes only load `http:` and `https:` URLs and `srcdoc`. The result of `HTML` and `Snapshot` does not include their documents; call it on the `Frame`. They have a history of their own, apart from that of the page. `Cross-Origin-Embedder-Policy` is not checked.
+- What a script declares at its top level with `const`, `let` or `class` is not visible to other scripts if another script inserted it as inline code, or if it uses the name of a built-in object, such as `class Map`.
 - CSS files are not loaded. They are in `document.styleSheets`, but without rules. Constructed style sheets (`new CSSStyleSheet()`) are not supported.
 - Pages that share a `LocalStorage` see each other's changes, but get no `storage` events. `sessionStorage` and IndexedDB are not shared or saved.
 - `import()` in a classic script resolves relative paths against the page, not against the script.

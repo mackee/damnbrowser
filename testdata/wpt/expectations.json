@@ -139,7 +139,11 @@
 		"status": "TIMEOUT"
 	},
 	"custom-elements/customized-built-in-constructor-exceptions.html": {
-		"fail": 5
+		"pass": [
+			"Make sure customized \u003cinput\u003e element doesnt crash",
+			"Make sure customized \u003cinput\u003e element that sets attributes doesnt crash"
+		],
+		"fail": 3
 	},
 	"custom-elements/disconnected-callbacks.html": {
 		"status": "TIMEOUT"
@@ -251,9 +255,9 @@
 	},
 	"custom-elements/parser/parser-constructs-custom-elements.html": {
 		"pass": [
-			"HTML parser must NOT create a custom element before customElements.define is called"
-		],
-		"fail": 1
+			"HTML parser must NOT create a custom element before customElements.define is called",
+			"HTML parser must create a defined custom element before executing inline scripts"
+		]
 	},
 	"custom-elements/parser/parser-custom-element-in-foreign-content.html": {
 		"fail": 1
@@ -268,7 +272,11 @@
 		"fail": 2
 	},
 	"custom-elements/parser/parser-sets-attributes-after-built-in-constructor.html": {
-		"fail": 4
+		"pass": [
+			"Live getElementsByClassName reflects a empty class attribute appended by the parser after the constructor inserted the element",
+			"Live getElementsByClassName reflects a non-empty class attribute appended by the parser after the constructor inserted the element"
+		],
+		"fail": 6
 	},
 	"custom-elements/parser/parser-sets-attributes-and-children.html": {
 		"pass": [
@@ -1509,7 +1517,13 @@
 		]
 	},
 	"dom/events/Event-stopPropagation-cancel-bubbling.html": {
-		"status": "TIMEOUT"
+		"pass": [
+			"stopPropagation in a capture handler on Document cancels bubble handlers on the same target",
+			"stopPropagation in a capture handler on Element cancels bubble handlers on the same target",
+			"stopPropagation in a capture handler on Window cancels bubble handlers on the same target",
+			"stopPropagation in a capture message handler on Window cancels bubble message handlers for postMessage()"
+		],
+		"fail": 2
 	},
 	"dom/events/Event-subclasses-constructors.html": {
 		"pass": [
@@ -1848,16 +1862,16 @@
 		"status": "TIMEOUT"
 	},
 	"dom/events/webkit-animation-end-event.html": {
-		"status": "TIMEOUT"
+		"fail": 13
 	},
 	"dom/events/webkit-animation-iteration-event.html": {
-		"status": "TIMEOUT"
+		"fail": 13
 	},
 	"dom/events/webkit-animation-start-event.html": {
-		"status": "TIMEOUT"
+		"fail": 13
 	},
 	"dom/events/webkit-transition-end-event.html": {
-		"status": "TIMEOUT"
+		"fail": 13
 	},
 	"dom/events/window-composed-path.html": {
 		"pass": [
@@ -4575,19 +4589,27 @@
 		]
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-and-button-from-div.html": {
-		"fail": 1
+		"pass": [
+			"Script inserted before a form-associated button can observe the button's form, because by the time the script executes, the DOM insertion that associates the button with the form is already done"
+		]
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-and-custom-from-fragment.html": {
-		"fail": 1
+		"pass": [
+			"An earlier-inserted script can upgrade a later-inserted custom element, whose upgrading is synchronously observable to the script, since DOM insertion has been completed by the time it runs"
+		]
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-and-default-style-meta-from-fragment.html": {
 		"fail": 1
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-and-div-from-fragment.html": {
-		"fail": 1
+		"pass": [
+			"Earlier-inserted scripts can observe the parentNode of later-inserted nodes, because script runs after DOM insertion completes"
+		]
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-and-source-from-fragment.html": {
-		"fail": 1
+		"pass": [
+			"Empty \u003csource\u003e immediately sets media.networkState during DOM insertion, so that an earlier-running script can observe networkState"
+		]
 	},
 	"dom/nodes/insertion-removing-steps/Node-appendChild-script-and-style.html": {
 		"pass": [
@@ -6549,10 +6571,14 @@
 		]
 	},
 	"html/dom/render-blocking/link-rel-expect-document-link-shadow-target-parser.html": {
-		"fail": 1
+		"pass": [
+			"link in the document is not unblocked by a parsed target in a shadow root"
+		]
 	},
 	"html/dom/render-blocking/link-rel-expect-document-link-shadow-target-script.html": {
-		"fail": 1
+		"pass": [
+			"link in the document is not unblocked by a script-inserted target in a shadow root"
+		]
 	},
 	"html/dom/render-blocking/link-rel-expect-link-moved-into-shadow.html": {
 		"status": "TIMEOUT"
@@ -6564,12 +6590,12 @@
 		"fail": 1
 	},
 	"html/dom/render-blocking/link-rel-expect-shadow-link-document-target-script.html": {
-		"pass": [
-			"link in a shadow root is unblocked by a script-inserted target in the document"
-		]
+		"fail": 1
 	},
 	"html/dom/render-blocking/link-rel-expect-shadow-link-shadow-target-script.html": {
-		"fail": 1
+		"pass": [
+			"link in a shadow root is not unblocked by a script-inserted target in its shadow root"
+		]
 	},
 	"html/dom/render-blocking/link-rel-expect-supported.html": {
 		"fail": 5
@@ -6617,7 +6643,16 @@
 		"status": "TIMEOUT"
 	},
 	"html/dom/render-blocking/remove-element-unblocks-rendering.optional.html": {
-		"status": "TIMEOUT"
+		"pass": [
+			"Render-blocking on parser-inserted async module script is cancellable",
+			"Render-blocking on parser-inserted async script is cancellable",
+			"Render-blocking on parser-inserted defer script is cancellable",
+			"Render-blocking on parser-inserted module script is cancellable",
+			"Render-blocking on script-inserted inline style is cancellable",
+			"Render-blocking on script-inserted module script is cancellable",
+			"Render-blocking on script-inserted script is cancellable"
+		],
+		"fail": 1
 	},
 	"html/dom/render-blocking/remove-pending-async-render-blocking-script.html": {
 		"fail": 1
@@ -6635,7 +6670,7 @@
 		"status": "TIMEOUT"
 	},
 	"html/dom/render-blocking/script-inserted-stylesheet-link.html": {
-		"status": "TIMEOUT"
+		"fail": 2
 	},
 	"html/dom/render-blocking/stylesheet-link-href-change-keeps-blocking.html": {
 		"fail": 1
@@ -6686,10 +6721,14 @@
 		"fail": 1
 	},
 	"html/interaction/focus/processing-model/legend-focusable.html": {
-		"status": "TIMEOUT"
+		"pass": [
+			"legend focusable"
+		]
 	},
 	"html/interaction/focus/processing-model/legend.html": {
-		"status": "TIMEOUT"
+		"pass": [
+			"legend"
+		]
 	},
 	"html/interaction/focus/processing-model/preventScroll-nested-scroll-elements.html": {
 		"fail": 1
@@ -6717,7 +6756,9 @@
 		"fail": 1
 	},
 	"html/interaction/focus/the-autofocus-attribute/autofocus-not-processed-when-top-document-has-focused-element.html": {
-		"fail": 1
+		"pass": [
+			"If topDocument's focused area is topDocument but has a focused element, autofocus is not processed."
+		]
 	},
 	"html/interaction/focus/the-autofocus-attribute/autofocus-on-stable-document.html": {
 		"fail": 1
@@ -10035,7 +10076,10 @@
 		"fail": 1
 	},
 	"html/semantics/forms/the-select-element/customizable-select/selectedcontent-does-not-clone-omitted-subtrees.html": {
-		"fail": 3
+		"pass": [
+			"Cloning an option into selectedcontent does not clone the contents of omitted elements"
+		],
+		"fail": 2
 	},
 	"html/semantics/forms/the-select-element/customizable-select/selectedcontent-insertion-removal.html": {
 		"fail": 4
@@ -10953,7 +10997,9 @@
 		"fail": 3
 	},
 	"html/semantics/scripting-1/the-script-element/json-module/module.html": {
-		"status": "TIMEOUT"
+		"pass": [
+			"JSON modules"
+		]
 	},
 	"html/semantics/scripting-1/the-script-element/json-module/non-object.any.html": {
 		"fail": 5
@@ -10965,10 +11011,10 @@
 		"fail": 1
 	},
 	"html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror-module.html": {
-		"status": "TIMEOUT"
+		"fail": 2
 	},
 	"html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror.html": {
-		"status": "TIMEOUT"
+		"fail": 2
 	},
 	"html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror-module.html": {
 		"status": "TIMEOUT"
@@ -11214,13 +11260,19 @@
 		"fail": 1
 	},
 	"html/semantics/scripting-1/the-script-element/module/inline-async-onload.html": {
-		"fail": 1
+		"pass": [
+			"Inline async module script vs. onload"
+		]
 	},
 	"html/semantics/scripting-1/the-script-element/module/inline-defer-onload.html": {
-		"fail": 1
+		"pass": [
+			"Inline defer module script vs. onload"
+		]
 	},
 	"html/semantics/scripting-1/the-script-element/module/inline-no-async-onload.html": {
-		"fail": 1
+		"pass": [
+			"Inline module script vs. onload"
+		]
 	},
 	"html/semantics/scripting-1/the-script-element/module/instantiation-error-1.html": {
 		"fail": 1
@@ -11378,7 +11430,9 @@
 		"fail": 1
 	},
 	"html/semantics/scripting-1/the-script-element/script-defer.html": {
-		"status": "TIMEOUT"
+		"pass": [
+			"the defer script run later"
+		]
 	},
 	"html/semantics/scripting-1/the-script-element/script-error-status-fires-error.html": {
 		"fail": 2
@@ -11867,9 +11921,9 @@
 	},
 	"html/webappapis/timers/setinterval-settimeout-clamping.any.html": {
 		"pass": [
+			"setInterval(0) before setTimeout(0)",
 			"setTimeout(0) before setInterval(0)"
-		],
-		"fail": 1
+		]
 	},
 	"html/webappapis/timers/settimeout-setinterval-handles.html": {
 		"fail": 2
@@ -11885,9 +11939,7 @@
 		]
 	},
 	"html/webappapis/timers/zero-settimeout.any.html": {
-		"pass": [
-			"A 0ms timeout should not be clamped to 1ms"
-		]
+		"fail": 1
 	},
 	"uievents/constructors/event-getmodifierstate.html": {
 		"pass": [

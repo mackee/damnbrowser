@@ -25,6 +25,15 @@ export interface ScriptInfo {
   late: boolean;
 }
 
+/**
+ * Matches code that may declare a name such as Map for all scripts. That would
+ * hide the built-in object also from the engine's timers and streams and from
+ * this environment, which look it up by name. The match can be in a function too.
+ */
+const HIDES_BUILT_IN = new RegExp(
+  `\\b(?:class|const|let)(?:\\s+|\\s*\\{(?:[^{}]*[^{}\\w$])?)(?:${Object.getOwnPropertyNames(globalThis).filter((name) => /^\w+$/.test(name)).join("|")})(?![\\w$])`,
+);
+
 export class Scripts {
   readonly #page: Page;
   readonly #parsed: HTMLScriptElement[];
@@ -64,15 +73,17 @@ export class Scripts {
 
   /** Runs a classic script from the page's HTML. */
   runParsed(index: number, code: string, url: string): void {
-    this.#run(code, url, this.#parsed[index] ?? null);
+    this.#run(code, url, this.#parsed[index] ?? null, true);
   }
 
-  #run(code: string, url: string, element: Element | null): void {
+  #run(code: string, url: string, element: Element | null, shared: boolean): void {
     const { document } = this.#page;
     const current = (value: Element | null) => Object.defineProperty(document, "currentScript", { value, configurable: true });
     current(element);
     try {
-      (0, eval)(`${code}\n//# sourceURL=${url}`);
+      const named = `${code}\n//# sourceURL=${url}`;
+      if (shared && !HIDES_BUILT_IN.test(code)) this.#page.host.evaluate(named);
+      else (0, eval)(named);
     } finally {
       current(null);
     }
@@ -90,7 +101,7 @@ export class Scripts {
       if (kind === "module") await host.importModule(url);
       else {
         const code = await host.fetchText(url);
-        report(() => this.#run(code, url, script));
+        report(() => this.#run(code, url, script, true));
       }
       this.#fire(script, "load");
     } catch (error) {
@@ -115,7 +126,8 @@ export class Scripts {
       this.#seen.add(element);
       if (kind === "data") return;
       if (src !== null) void this.#page.activity.track(this.#load(element, src, kind));
-      else if (kind === "classic") report(() => this.#run(code, this.#page.document.URL, element));
+      // The code that inserts the script is still running, and its promise callbacks have to wait for it.
+      else if (kind === "classic") report(() => this.#run(code, this.#page.document.URL, element, false));
     } else if (element.localName === "link" && /\b(stylesheet|preload|modulepreload)\b/i.test(element.getAttribute("rel") ?? "")) {
       this.#seen.add(element);
       setTimeout(() => this.#fire(element, "load"), 0);

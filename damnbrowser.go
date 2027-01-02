@@ -477,6 +477,19 @@ func (d *document) boot(source string, carried []byte) error {
 			code, err := d.script(args[0].String())
 			return spidermonkey.ValueOf(code), err
 		},
+		"evaluate": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			res, err := d.js.Eval(d.ctx, args[0].String())
+			if err != nil {
+				return nil, err
+			}
+			if res.Error != nil {
+				return nil, res.Error
+			}
+			if o := res.Value.Object(); o != nil {
+				return undefined, o.Free()
+			}
+			return undefined, nil
+		},
 		"parse": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			source, err := normalize(d.ctx, args[0].String(), false)
 			return spidermonkey.ValueOf(source), err

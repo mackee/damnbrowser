@@ -142,6 +142,17 @@ test("methods without effect exist", () => {
   expect(win.screen).toMatchObject({ width: 1280, height: 720, orientation: { type: "landscape-primary" } });
 });
 
+test("timeouts keep their delay and arguments", async () => {
+  const { win } = openPage();
+  const log: unknown[] = [];
+  await new Promise<void>((resolve) => {
+    win.setTimeout(() => { log.push("late"); resolve(); }, 60);
+    win.setTimeout((...args: unknown[]) => log.push(...args), 5, "a", "b");
+    win.setTimeout(() => log.push("now"));
+  });
+  expect(log).toEqual(["now", "a", "b", "late"]);
+});
+
 test("what one document leaves to the next", () => {
   const local = localStore();
   const { win, env } = openPage("", { local });

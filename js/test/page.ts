@@ -52,7 +52,7 @@ export function openPage(html = "", options: Partial<Host> & { url?: string; fet
   const navigate = vi.fn<Host["navigate"]>();
   const env = createEnvironment(
     win,
-    { fetchText: () => "", parse: (source) => source, importModule: async () => undefined, navigate, cookies: () => "", setCookie() {}, local: localStore(), dialog: () => "null", ...host },
+    { fetchText: () => "", parse: (source) => source, importModule: async () => undefined, evaluate: (code) => void (0, eval)(code), navigate, cookies: () => "", setCookie() {}, local: localStore(), dialog: () => "null", ...host },
     `<!DOCTYPE html><html><head></head><body>${html}</body></html>`,
     url,
     "test-agent",

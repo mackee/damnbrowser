@@ -205,6 +205,8 @@ function installWindow(win: Win, { layout, dialog }: Host, userAgent: string, or
   define(win, "alert", (message: unknown = "") => void answer("alert", String(message), ""));
   define(win, "confirm", (message: unknown = "") => answer("confirm", String(message), "") !== null);
   define(win, "prompt", (message: unknown = "", text: unknown = "") => answer("prompt", String(message), String(text)));
+  // The engine rounds intervals up to 1 ms. Timers only keep their order if timeouts are rounded too.
+  define(win, "setTimeout", (handler: TimerHandler, delay?: number, ...args: unknown[]) => setTimeout(handler, Math.max(1, Number(delay) || 0), ...args));
   define(win, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16));
   define(win, "cancelAnimationFrame", (id: number) => clearTimeout(id));
   define(win, "requestIdleCallback", (callback: IdleRequestCallback) =>
