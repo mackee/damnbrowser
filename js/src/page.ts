@@ -16,6 +16,8 @@ export interface Host {
   cookies(href: string): string;
   setCookie(line: string, href: string): void;
   local: Local;
+  /** Shows an alert, confirm or prompt. Returns the text that the user enters as JSON, or null if they cancel. */
+  dialog(kind: "alert" | "confirm" | "prompt", message: string, text: string): string;
   /** Is there if damnbrowser has a layout engine. */
   layout?: LayoutHost;
   /** Is there if iframes are loaded. */

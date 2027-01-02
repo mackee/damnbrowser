@@ -437,6 +437,9 @@ func (p *Page) begin(nav navigation) error {
 	if err != nil || t == nil {
 		return err
 	}
+	if ok, err := p.mayLeave(); err != nil || !ok {
+		return err
+	}
 	if t.nav.URL == srcdocURL {
 		_, err := p.install(t, []byte(p.frame.srcdoc), nil)
 		return err

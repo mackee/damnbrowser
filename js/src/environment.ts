@@ -10,7 +10,7 @@ import { installDOM } from "./dom.js";
 import { installEventClasses, installEvents } from "./events.js";
 import { Focus } from "./focus.js";
 import { Frames } from "./frames.js";
-import { installLayout, type LayoutHost } from "./layout.js";
+import { installLayout } from "./layout.js";
 import { installLinks } from "./links.js";
 import { followRefresh, installNavigation } from "./navigation.js";
 import { installNetwork } from "./network.js";
@@ -49,6 +49,8 @@ export interface Environment {
   /** Fires the events that follow the scripts of the page: those before its iframes have loaded, those after that, or all. */
   ready(stage?: "interactive" | "complete"): void;
   readonly frames: Frames;
+  /** Fires beforeunload and returns whether the page wants the user to confirm that they leave. */
+  asksToStay(): boolean;
   /** Says goodbye to the page and returns as JSON what the next document gets. */
   leave(): string;
 }
@@ -88,7 +90,7 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   installSelectors(page, focus);
   installClick(page);
   const happens = installTiming(win);
-  installWindow(win, userAgent, info?.origin ?? win.location.origin, host.layout);
+  installWindow(win, host, userAgent, info?.origin ?? win.location.origin);
   const layout = host.layout && installLayout(page, host.layout, (elements) => withoutNUL(snapshot(elements)));
   const session = new Items(carried.session);
   if (info?.opaque) for (const name of ["localStorage", "sessionStorage"]) deny(win, name);
@@ -131,8 +133,14 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
       happens("loadEventEnd");
       followRefresh(page);
     },
+    asksToStay() {
+      const event = new win.Event("beforeunload", { cancelable: true }) as BeforeUnloadEvent;
+      define(event, "returnValue", "");
+      report(() => win.dispatchEvent(event));
+      return event.defaultPrevented || String(event.returnValue) !== "";
+    },
     leave() {
-      for (const type of ["beforeunload", "pagehide", "unload"]) report(() => win.dispatchEvent(new win.Event(type)));
+      for (const type of ["pagehide", "unload"]) report(() => win.dispatchEvent(new win.Event(type)));
       const { entries, ...place } = visit();
       const states = entries.map(({ state, href }) => ({ state: asJSON(state), href }));
       return JSON.stringify({ ...place, entries: states, session: session.entries() });
@@ -173,7 +181,7 @@ function installClasses(win: Win, linkedom: Record<string, unknown>): void {
   installEventClasses(win);
 }
 
-function installWindow(win: Win, userAgent: string, origin: string, layout?: LayoutHost): void {
+function installWindow(win: Win, { layout, dialog }: Host, userAgent: string, origin: string): void {
   define(win, "navigator", {
     userAgent, language: "ja", languages: ["ja", "en"], platform: "", vendor: "", onLine: true,
     cookieEnabled: true, maxTouchPoints: 0, hardwareConcurrency: 4, sendBeacon: () => true, clipboard: {},
@@ -189,12 +197,13 @@ function installWindow(win: Win, userAgent: string, origin: string, layout?: Lay
     scrollX: 0, scrollY: 0, pageXOffset: 0, pageYOffset: 0, name: "", isSecureContext: true, origin,
   };
   for (const [name, value] of Object.entries(constants)) define(win, name, value);
-  for (const name of ["scrollTo", "scrollBy", "scroll", "focus", "blur", "alert", "print", "open", "close"]) {
+  for (const name of ["scrollTo", "scrollBy", "scroll", "focus", "blur", "print", "open", "close"]) {
     define(win, name, () => null);
   }
-  // Nobody is there to answer, so dialogs count as dismissed.
-  define(win, "confirm", () => false);
-  define(win, "prompt", () => null);
+  const answer = (...question: Parameters<Host["dialog"]>) => JSON.parse(dialog(...question)) as string | null;
+  define(win, "alert", (message: unknown = "") => void answer("alert", String(message), ""));
+  define(win, "confirm", (message: unknown = "") => answer("confirm", String(message), "") !== null);
+  define(win, "prompt", (message: unknown = "", text: unknown = "") => answer("prompt", String(message), String(text)));
   define(win, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16));
   define(win, "cancelAnimationFrame", (id: number) => clearTimeout(id));
   define(win, "requestIdleCallback", (callback: IdleRequestCallback) =>

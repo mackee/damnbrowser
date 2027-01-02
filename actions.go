@@ -71,7 +71,15 @@ func (p *Page) attempt(acting bool, maxWait time.Duration, try func() (obstacle 
 			p.frame.acted = time.Now()
 		}
 		var err error
+		doc := p.doc
 		obstacle, err = try()
+		if acting && doc != nil && obstacle == "" {
+			// The documents around an iframe count as used too.
+			doc.acted = true
+			for _, a := range p.ancestors() {
+				a.acted = true
+			}
+		}
 		return obstacle == "" && err == nil, err
 	})
 	if err != nil || done {

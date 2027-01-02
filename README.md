@@ -120,13 +120,28 @@ func TestLogin(t *testing.T) {
 
 Each method waits up to 5 seconds until it can succeed, and ends the test with a message if it cannot. `Config` changes the timeout and lets tests share a login. As there is no layout, these tests cannot notice that something is covered, off the screen or hidden by a stylesheet. `Config.Layout` accepts a layout engine that adds this, see `Browser.Layout`. Otherwise keep some tests in a real browser for that.
 
+Tests can answer dialogs, also the question whether to leave a page with unsaved changes. Without an answer, dialogs are dismissed, and such pages are left:
+
+```go
+page.AcceptDialogs()
+page.GetByRole("button", "Delete").Click()
+page.ExpectDialog(damnbrowser.Confirm, "Delete this item?")
+
+page.DismissDialogs() // stay on the page
+page.GetByRole("link", "Home").Click()
+page.ExpectDialog(damnbrowser.BeforeUnload, "")
+page.ExpectURL("/edit")
+```
+
+`OnDialog` takes a function for other answers. Without `damntest`, use `Browser.Dialogs` or `Page.HandleDialogs`.
+
 ## Limitations
 
 - There is no layout unless you set `Browser.Layout` to an engine that implements the interface `Layout`. Without one, elements have no size, and everything counts as visible. Pages that measure elements before they show content may come out incomplete, and actions also reach hidden elements.
 - Links and forms that open another window, and downloads, are not followed. The page stays where it is, and the `Logger` receives a message.
 - A page can go to another document up to 10 times during one call, as some pages reload themselves forever.
 - Going back in the history loads the document again, with a GET request even if it was the answer to a form.
-- `confirm()` and `prompt()` return as if the user had dismissed them. Files cannot be chosen, and there is no drag and drop.
+- Files cannot be chosen, and there is no drag and drop.
 - Documents in iframes cannot access each other's DOM, also if they have the same origin: `contentDocument` is null, and other windows only offer `postMessage`, `location` and what else browsers allow between origins. Messages can hold what structured clones can, but no `Blob` or `MessagePort`.
 - Iframes only load `http:` and `https:` URLs and `srcdoc`. The result of `HTML` and `Snapshot` does not include their documents; call it on the `Frame`. They have a history of their own, apart from that of the page. `Cross-Origin-Embedder-Policy` is not checked.
 - CSS files are not loaded. They are in `document.styleSheets`, but without rules. Constructed style sheets (`new CSSStyleSheet()`) are not supported.

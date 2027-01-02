@@ -133,7 +133,7 @@ export function installEvents({ win, document, info }: Page, activationOf: (elem
   for (let o = win.HTMLElement.prototype as object; o !== Object.prototype; o = Object.getPrototypeOf(o)) {
     for (const name of Object.getOwnPropertyNames(o)) if (/^on[a-z]+$/.test(name)) define(document, name, null);
   }
-  for (const name of ["onhashchange", "onpopstate", "onload", "onerror", "onresize", "onscroll", "onmessage", "onstorage"]) define(win, name, null);
+  for (const name of ["onbeforeunload", "onhashchange", "onpopstate", "onload", "onerror", "onresize", "onscroll", "onmessage", "onstorage"]) define(win, name, null);
 }
 
 const compiled = new WeakMap<object, { code: string; handler: (event: Event) => unknown }>();
@@ -157,7 +157,10 @@ function callHandler(node: EventTarget, event: Event, run: Run, scripting: boole
     }
     handler = entry!.handler;
   } else handler = Reflect.get(node, name);
-  if (typeof handler === "function" && run(() => handler.call(node, event)) === false) event.preventDefault();
+  if (typeof handler !== "function") return;
+  const result: unknown = run(() => handler.call(node, event));
+  // The text that a beforeunload handler returns was once shown to the user.
+  if (event.type === "beforeunload" ? result != null : result === false) event.preventDefault();
 }
 
 const MODIFIERS = { ctrlKey: false, shiftKey: false, altKey: false, metaKey: false };

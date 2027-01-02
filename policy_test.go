@@ -72,11 +72,11 @@ func TestParsePolicies(t *testing.T) {
 }
 
 func TestParseSandbox(t *testing.T) {
-	all := sandbox{origin: true, scripts: true, forms: true, top: true, userTop: true, others: true}
+	all := sandbox{origin: true, scripts: true, forms: true, top: true, userTop: true, others: true, modals: true}
 	if got := parseSandbox(nil); got != all {
 		t.Errorf("empty: %+v", got)
 	}
-	if got, want := parseSandbox([]string{"Allow-Scripts", "allow-top-navigation-by-user-activation"}), (sandbox{origin: true, forms: true, top: true, others: true}); got != want {
+	if got, want := parseSandbox([]string{"Allow-Scripts", "allow-top-navigation-by-user-activation", "allow-modals"}), (sandbox{origin: true, forms: true, top: true, others: true}); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 	if got, want := (sandbox{forms: true}).and(sandbox{origin: true}), (sandbox{forms: true, origin: true}); got != want {

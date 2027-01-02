@@ -66,6 +66,10 @@ type Browser struct {
 	// Layout tells pages how large their elements are and what style sheets do to
 	// them. If it is nil, all elements measure zero.
 	Layout Layout
+	// Dialogs answers the dialogs of pages until Page.HandleDialogs replaces it. If
+	// it is nil, dialogs are dismissed, but pages with unsaved changes can be left.
+	// Pages wait for the answer, so the function must not use them.
+	Dialogs func(Dialog) Answer
 }
 
 type script struct {
@@ -103,7 +107,7 @@ func (b *Browser) Open(ctx context.Context, url string) (*Page, error) {
 }
 
 func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
-	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, session: map[string]json.RawMessage{}, cookies: b.Jar, local: b.LocalStorage, layout: b.Layout}
+	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, session: map[string]json.RawMessage{}, cookies: b.Jar, local: b.LocalStorage, layout: b.Layout, dialogs: b.Dialogs}
 	p.framing, p.tree, p.left = b.LoadFrames, &tree{windows: map[int]*Page{}, apart: map[string]*LocalStorage{}}, maxNavigations
 	p.id = p.tree.add(p)
 	if p.local == nil {
@@ -199,6 +203,8 @@ type Page struct {
 	cookies *CookieJar
 	local   *LocalStorage
 	layout  Layout
+	// dialogs is only set for the outermost page.
+	dialogs func(Dialog) Answer
 	// session holds sessionStorage by origin.
 	session map[string]json.RawMessage
 	visits  []*visit
@@ -252,6 +258,8 @@ type document struct {
 	// moduleBytes is the size of modules.
 	moduleBytes int
 	exchanges   map[string]*exchange
+	// acted is set once the user has done something in the document.
+	acted bool
 	// arrangement is the layout that scripts saw last.
 	arrangement Arrangement
 	js          *spidermonkey.JS
@@ -470,6 +478,9 @@ func (d *document) boot(source string, carried []byte) error {
 		"navigate": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			ok, err := d.navigate(args[0].String())
 			return spidermonkey.ValueOf(ok), err
+		},
+		"dialog": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			return d.dialogCall(args)
 		},
 		"layout": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			return d.layoutCall(args)

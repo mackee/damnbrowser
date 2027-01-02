@@ -1,5 +1,6 @@
 import * as fc from "fast-check";
 import { expect, test, vi } from "vitest";
+import type { Host } from "../src/page.js";
 import { openPage, tick } from "./page.js";
 
 /** Opens a page and logs events of these types as "type#id". */
@@ -380,9 +381,34 @@ test("tabIndex", () => {
   expect($("p").getAttribute("tabindex")).toBe("-1");
 });
 
-test("dialogs count as dismissed", () => {
+test("dialogs", () => {
+  const dialog = vi.fn<Host["dialog"]>(() => "null");
+  const { win } = openPage("", { dialog });
+  expect([win.alert(), win.confirm(), win.prompt()]).toEqual([undefined, false, null]);
+  expect(dialog.mock.calls).toEqual([["alert", "", ""], ["confirm", "", ""], ["prompt", "", ""]]);
+  dialog.mockReturnValue('""');
+  expect([win.alert("a"), win.confirm("b"), win.prompt("c", "d")]).toEqual([undefined, true, ""]);
+  expect(dialog.mock.calls.slice(3)).toEqual([["alert", "a", ""], ["confirm", "b", ""], ["prompt", "c", "d"]]);
+  dialog.mockReturnValue('"text"');
+  expect(win.prompt(1 as unknown as string)).toBe("text");
+  expect(dialog.mock.lastCall).toEqual(["prompt", "1", ""]);
+});
+
+test("pages can ask the user to stay", () => {
+  const asks = (install: (win: ReturnType<typeof openPage>["win"]) => void) => {
+    const { win, env } = openPage();
+    install(win);
+    return env.asksToStay();
+  };
+  const listen = (listener: (event: BeforeUnloadEvent) => unknown) => asks((win) => win.addEventListener("beforeunload", listener));
+  const handle = (handler: (event: BeforeUnloadEvent) => unknown) => asks((win) => { win.onbeforeunload = handler; });
+  expect(asks((win) => expect(win.onbeforeunload).toBeNull())).toBe(false);
+  expect([listen(() => {}), listen((e) => e.preventDefault()), listen((e) => { e.returnValue = "x"; }), listen((e) => { e.returnValue = ""; }), listen(() => "x")]).toEqual([false, true, true, false, false]);
+  expect([handle(() => {}), handle(() => null), handle(() => ""), handle(() => "x"), handle(() => false), handle((e) => e.preventDefault())]).toEqual([false, false, true, true, true, true]);
+  // In other handlers only false counts.
   const { win } = openPage();
-  expect([win.confirm(), win.prompt()]).toEqual([false, null]);
+  win.onhashchange = () => "x";
+  expect(win.dispatchEvent(new win.Event("hashchange", { cancelable: true }))).toBe(true);
 });
 
 /** Records properties of the events that reach the document. */

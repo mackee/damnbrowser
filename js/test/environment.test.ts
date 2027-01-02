@@ -136,7 +136,7 @@ test("code that only checks for a class finds it", () => {
 
 test("methods without effect exist", () => {
   const { win } = openPage();
-  const names = ["scrollTo", "scrollBy", "scroll", "focus", "blur", "alert", "print", "open", "close"];
+  const names = ["scrollTo", "scrollBy", "scroll", "focus", "blur", "print", "open", "close"];
   expect(names.map((name) => (Reflect.get(win, name) as () => unknown)())).toEqual(names.map(() => null));
   expect(win.document.execCommand("copy")).toBe(false);
   expect(win.screen).toMatchObject({ width: 1280, height: 720, orientation: { type: "landscape-primary" } });
@@ -156,7 +156,7 @@ test("what one document leaves to the next", () => {
   for (const type of ["unload", "pagehide", "beforeunload"]) win.addEventListener(type, () => events.push(type));
   win.addEventListener("pagehide", () => win.localStorage.setItem("late", "1"));
   const left = JSON.parse(env.leave());
-  expect(events).toEqual(["beforeunload", "pagehide", "unload"]);
+  expect(events).toEqual(["pagehide", "unload"]);
   const url = "https://example.com/dir/page?q=1";
   expect(left).toEqual({
     entries: [{ state: { x: [1] }, href: url }, { state: {}, href: `${url}#b` }, { state: null, href: `${url}#c` }, { state: null, href: `${url}#d` }],

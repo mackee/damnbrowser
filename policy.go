@@ -197,6 +197,8 @@ type sandbox struct {
 	top, userTop bool
 	// others is set if it cannot navigate other frames.
 	others bool
+	// modals is set if it cannot show dialogs.
+	modals bool
 }
 
 // parseSandbox reads the tokens of a sandbox attribute or directive.
@@ -207,14 +209,14 @@ func parseSandbox(tokens []string) sandbox {
 	return sandbox{
 		origin: denied("allow-same-origin"), scripts: denied("allow-scripts"), forms: denied("allow-forms"),
 		top: denied("allow-top-navigation"), userTop: denied("allow-top-navigation", "allow-top-navigation-by-user-activation"),
-		others: true,
+		others: true, modals: denied("allow-modals"),
 	}
 }
 
 func (a sandbox) and(b sandbox) sandbox {
 	return sandbox{
 		a.origin || b.origin, a.scripts || b.scripts, a.forms || b.forms,
-		a.top || b.top, a.userTop || b.userTop, a.others || b.others,
+		a.top || b.top, a.userTop || b.userTop, a.others || b.others, a.modals || b.modals,
 	}
 }
 

@@ -47,6 +47,7 @@ const host: Host = {
   cookies: take("cookies"),
   setCookie: take("setCookie"),
   local: take("local"),
+  dialog: take("dialog"),
 };
 
 /** Returns the page's scripts as JSON. */

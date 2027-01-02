@@ -52,7 +52,7 @@ type entry struct {
 
 // Goto opens another URL in the page, as if the user had typed it into the
 // address bar. It keeps cookies, storage and history. If it fails, the page
-// stays where it was.
+// stays where it was. The error is ErrStayed if the page asked for that.
 func (p *Page) Goto(url string) error {
 	if p.frame != nil {
 		return fmt.Errorf("damnbrowser: go to %s: the page is in an iframe", url)
@@ -183,6 +183,14 @@ func (p *Page) load(nav navigation) (bool, error) {
 	t, err := p.plan(nav)
 	if err != nil || t == nil {
 		return false, err
+	}
+	if ok, err := p.mayLeave(); err != nil {
+		return false, err
+	} else if !ok {
+		if nav.user {
+			return false, ErrStayed
+		}
+		return false, nil
 	}
 	body, res, err := p.read(p.ctx, t.sender, t.req)
 	if err != nil {

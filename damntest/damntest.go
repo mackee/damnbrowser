@@ -21,6 +21,7 @@ package damntest
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -55,7 +56,8 @@ type Page struct {
 	page    *damnbrowser.Page
 	timeout time.Duration
 	// layout is whether the layout matters.
-	layout bool
+	layout  bool
+	dialogs *dialogs
 }
 
 // Open opens a page with the default settings. It is closed when the test ends.
@@ -80,12 +82,14 @@ func (c Config) Open(t testing.TB, url string) *Page {
 	if c.Timeout == 0 {
 		c.Timeout = 5 * time.Second
 	}
+	ds := &dialogs{log: b.Logger, answer: b.Dialogs}
+	b.Dialogs = ds.show
 	page, err := b.Open(t.Context(), url)
 	if err != nil {
 		t.Fatalf("Open(%q): %v", url, err)
 	}
 	t.Cleanup(page.Close)
-	return &Page{t: t, page: page, timeout: c.Timeout, layout: b.Layout != nil}
+	return &Page{t: t, page: page, timeout: c.Timeout, layout: b.Layout != nil, dialogs: ds}
 }
 
 // Browser returns the page for what this package does not cover.
@@ -107,14 +111,15 @@ func (p *Page) WithTimeout(d time.Duration) *Page {
 	return &q
 }
 
-// Goto opens another URL, which may be relative to the current one.
+// Goto opens another URL, which may be relative to the current one. The page
+// stays if it asks whether to leave it and the answer is no, see OnDialog.
 func (p *Page) Goto(ref string) {
 	p.t.Helper()
 	to, err := p.resolve(ref)
 	if err == nil {
 		err = p.page.Goto(to)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, damnbrowser.ErrStayed) {
 		p.t.Fatalf("Goto(%q): %v", ref, err)
 	}
 }
@@ -142,7 +147,7 @@ func (p *Page) Frame(selector string) *Page {
 	if err != nil {
 		p.t.Fatalf("Frame(%q): %v", selector, err)
 	}
-	return &Page{t: p.t, page: f, timeout: p.timeout, layout: p.layout}
+	return &Page{t: p.t, page: f, timeout: p.timeout, layout: p.layout, dialogs: p.dialogs}
 }
 
 // ExpectURL waits until the page is at a URL, which may be relative to the
