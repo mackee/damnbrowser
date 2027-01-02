@@ -359,22 +359,26 @@ func TestFrameLeavesPage(t *testing.T) {
 }
 
 func TestFrameErrors(t *testing.T) {
-	damnbrowser.SetActionWait(t, 200*time.Millisecond)
 	s := newSite(t)
 	s.page("/", `<p>x</p><iframe id=empty></iframe><iframe id=self src=/></iframe><iframe id=data src="data:text/html,x"></iframe><iframe id=zip src=/zip></iframe><iframe id=slow src=/slow></iframe>`)
 	s.mux.HandleFunc("/zip", func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Content-Type", "application/zip") })
 	s.mux.HandleFunc("/slow", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	p := s.open("/")
-	for selector, want := range map[string]string{
-		"b": "no element matches", "p": "it is a p", "#empty": "is empty", "#data": "is empty", "#zip": "not a document", "#slow": "has not loaded",
-	} {
+	fails := func(p *damnbrowser.Page, selector, want string) {
+		t.Helper()
 		if _, err := p.Frame(selector); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Frame(%s): %v, want %q", selector, err, want)
 		}
 	}
 	inner := s.frame(p, "#self")
-	if _, err := inner.Frame("#self"); err == nil || !strings.Contains(err.Error(), "contains itself") {
-		t.Errorf("recursion: %v", err)
+	fails(inner, "#self", "contains itself")
+	fails(p, "#zip", "not a document")
+	// The others have to run out of time, or are known by now.
+	damnbrowser.SetActionWait(t, 200*time.Millisecond)
+	for selector, want := range map[string]string{
+		"b": "no element matches", "p": "it is a p", "#empty": "is empty", "#data": "is empty", "#slow": "has not loaded",
+	} {
+		fails(p, selector, want)
 	}
 	if err := inner.Goto(s.self); err == nil {
 		t.Error("Goto in an iframe succeeded")
