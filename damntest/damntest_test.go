@@ -53,6 +53,9 @@ func serve(t *testing.T) string {
 	return s.URL
 }
 
+// The documentation shows this test.
+func TestExample(t *testing.T) { testShopping(t) }
+
 func TestPage(t *testing.T) {
 	t.Parallel()
 	page := damntest.Open(t, serve(t)+"/")
