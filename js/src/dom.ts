@@ -182,7 +182,7 @@ function installObservers(win: Win): void {
         if (!this.#targets.has(target)) return;
         const entry = {
           target, isIntersecting: true, intersectionRatio: 1, time: performance.now(),
-          boundingClientRect: rect(), intersectionRect: rect(), rootBounds: null,
+          boundingClientRect: target.getBoundingClientRect(), intersectionRect: target.getBoundingClientRect(), rootBounds: null,
         };
         report(() => this.#callback([entry], this as unknown as IntersectionObserver));
       });

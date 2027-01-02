@@ -37,7 +37,7 @@ func serve(t *testing.T) string {
 	pages := map[string]string{
 		"/":       todo,
 		"/about":  `<title>About</title><h1>About us</h1><img alt=Logo title=Us><p data-testid=text>Hello   <b>there</b></p><button disabled>Off</button><div hidden>Secret</div>`,
-		"/styled": `<script>var clicks = 0; addEventListener("click", () => clicks++)</script><p class="gone">Gone</p><p>Plain</p><button class="under">Under</button><input type=checkbox class="under"><p class="below">Below</p>`,
+		"/styled": `<script>var clicks = 0; addEventListener("click", () => clicks++)</script><p class="gone">Gone</p><p>Plain</p><button class="under">Under</button><input type=checkbox class="under"><p class="below">Below</p><div></div>`,
 		"/framed": `<iframe id=f src="/"></iframe>`,
 		"/late":   `<div id=root></div><script>var n = 0; setInterval(() => { document.getElementById('root').innerHTML = "<button onclick='document.title = ++n'>Again</button>"; }, 1)</script>`,
 		"/switch": `<button role=switch aria-checked=false aria-label=Wifi onclick="setTimeout(() => this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true'), 30)"></button>`,

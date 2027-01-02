@@ -211,7 +211,7 @@ func (l *Locator) ExpectVisible() {
 	call := "expect(" + quote(l.chain) + `, "visible")`
 	l.p.attempt(l.String()+".ExpectVisible()", false, func() (string, error) {
 		obstacle, err := l.p.locators(call)
-		if err != nil || obstacle != "" || l.p.layout == nil {
+		if err != nil || obstacle != "" || !l.p.layout {
 			return obstacle, err
 		}
 		return l.measure(shown)
@@ -224,7 +224,7 @@ func (l *Locator) ExpectHidden() {
 	call := "expect(" + quote(l.chain) + `, "hidden")`
 	l.p.attempt(l.String()+".ExpectHidden()", false, func() (string, error) {
 		obstacle, err := l.p.locators(call)
-		if err != nil || obstacle == "" || l.p.layout == nil {
+		if err != nil || obstacle == "" || !l.p.layout {
 			return obstacle, err
 		}
 		visible := false
@@ -300,7 +300,7 @@ func (l *Locator) act(method, action string, args ...string) {
 
 // try does an action unless the layout shows an obstacle.
 func (l *Locator) try(action, call string) (obstacle string, err error) {
-	if l.p.layout != nil {
+	if l.p.layout {
 		check := shown
 		if action == "click" {
 			check = clickable

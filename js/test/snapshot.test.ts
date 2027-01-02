@@ -185,11 +185,3 @@ test("a parser reads the text and attributes back", () => {
     expect([p.textContent, p.getAttribute("title")]).toEqual([content, title]);
   }), { numRuns: 100 });
 });
-
-test("one element can be marked", () => {
-  const { env, document } = openPage("<p></p><p></p>");
-  const marked = document.querySelectorAll("p")[1]!;
-  expect(env.snapshot(marked)).toContain('<p></p><p data-damnbrowser-marked=""></p>');
-  expect(marked.attributes.length).toBe(0);
-  expect(env.snapshot()).not.toContain("marked");
-});

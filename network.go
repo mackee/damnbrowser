@@ -309,14 +309,18 @@ func (p *Page) get(s sender, u string) ([]byte, *http.Response, error) {
 // Unlike the other methods, Fetch may be called from several goroutines at once, but not
 // during a call of another method.
 func (p *Page) Fetch(ctx context.Context, url string) (body []byte, contentType string, err error) {
+	if p.doc == nil {
+		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", p.absent())
+	}
+	return p.doc.fetch(ctx, url)
+}
+
+func (d *document) fetch(ctx context.Context, url string) (body []byte, contentType string, err error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", err)
 	}
-	if p.doc == nil {
-		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", p.absent())
-	}
-	body, res, err := p.read(ctx, p.doc.sender(embedding, p.doc.site), req)
+	body, res, err := d.page.read(ctx, d.sender(embedding, d.site), req)
 	if err != nil {
 		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", err)
 	}

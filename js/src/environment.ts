@@ -1,5 +1,5 @@
 // The page environment: linkedom's DOM plus the browser globals it lacks.
-// Layout does not exist here, so geometry is zero and everything is "visible".
+// Without a layout engine geometry is zero and everything is "visible".
 import { clearTimeout, DOMException, setTimeout, URL } from "./intrinsics.js";
 import { parseHTML } from "linkedom";
 import { type Actions, createActions } from "./actions.js";
@@ -10,6 +10,7 @@ import { installDOM } from "./dom.js";
 import { installEventClasses, installEvents } from "./events.js";
 import { Focus } from "./focus.js";
 import { Frames } from "./frames.js";
+import { installLayout, type LayoutHost } from "./layout.js";
 import { installLinks } from "./links.js";
 import { followRefresh, installNavigation } from "./navigation.js";
 import { installNetwork } from "./network.js";
@@ -41,7 +42,9 @@ export interface Environment {
   pending(): number;
   html(): string;
   /** The HTML that looks the same without scripts. */
-  snapshot(marked?: Element): string;
+  snapshot(): string;
+  /** What a layout engine says about an element, as JSON, or an empty string without one. */
+  inspect(element: Element): string;
   runScript(index: number, code: string, url: string): void;
   /** Fires the events that follow the scripts of the page: those before its iframes have loaded, those after that, or all. */
   ready(stage?: "interactive" | "complete"): void;
@@ -85,7 +88,8 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
   installSelectors(page, focus);
   installClick(page);
   const happens = installTiming(win);
-  installWindow(win, userAgent, info?.origin ?? win.location.origin);
+  installWindow(win, userAgent, info?.origin ?? win.location.origin, host.layout);
+  const layout = host.layout && installLayout(page, host.layout, (elements) => withoutNUL(snapshot(elements)));
   const session = new Items(carried.session);
   if (info?.opaque) for (const name of ["localStorage", "sessionStorage"]) deny(win, name);
   else {
@@ -104,7 +108,8 @@ export function createEnvironment(win: Win, host: Host, html: string, url: strin
     frames,
     pending: () => page.activity.pending,
     html: () => withoutNUL(document.documentElement.outerHTML),
-    snapshot: (marked) => withoutNUL(snapshot(marked)),
+    snapshot: () => withoutNUL(snapshot()),
+    inspect: (element) => (layout ? JSON.stringify(layout.inspect(element)) : ""),
     runScript: (index, code, src) => scripts.runParsed(index, code, src),
     ready(stage) {
       const state = (value: DocumentReadyState) => {
@@ -168,13 +173,13 @@ function installClasses(win: Win, linkedom: Record<string, unknown>): void {
   installEventClasses(win);
 }
 
-function installWindow(win: Win, userAgent: string, origin: string): void {
+function installWindow(win: Win, userAgent: string, origin: string, layout?: LayoutHost): void {
   define(win, "navigator", {
     userAgent, language: "ja", languages: ["ja", "en"], platform: "", vendor: "", onLine: true,
     cookieEnabled: true, maxTouchPoints: 0, hardwareConcurrency: 4, sendBeacon: () => true, clipboard: {},
   });
   define(win, "Storage", StorageInterface);
-  const [width, height] = [1280, 720];
+  const { width, height } = layout ?? { width: 1280, height: 720 };
   define(win, "screen", {
     width, height, availWidth: width, availHeight: height, colorDepth: 24,
     orientation: { type: "landscape-primary", angle: 0, addEventListener() {} },

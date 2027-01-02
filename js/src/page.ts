@@ -1,3 +1,5 @@
+import type { LayoutHost } from "./layout.js";
+
 /** The global object once linkedom's DOM classes are on it. */
 export type Win = Window & typeof globalThis;
 
@@ -14,6 +16,8 @@ export interface Host {
   cookies(href: string): string;
   setCookie(line: string, href: string): void;
   local: Local;
+  /** Is there if damnbrowser has a layout engine. */
+  layout?: LayoutHost;
   /** Is there if iframes are loaded. */
   frames?: FrameHost;
 }

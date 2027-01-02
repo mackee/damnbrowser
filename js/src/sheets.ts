@@ -5,6 +5,10 @@ import { define, ownerOf, type Page } from "./page.js";
 /** What linkedom's parser makes of CSS. */
 type Rules = Pick<CSSStyleSheet, "cssRules" | "insertRule" | "deleteRule" | "addRule" | "removeRule"> & { media: MediaList | string };
 
+/** How often scripts have changed rules, for layout.ts. */
+let changes = 0;
+export const sheetChanges = (): number => changes;
+
 /**
  * The style sheet of an element. Parsing is slow, and many scripts only look
  * for a URL in document.styleSheets, so it waits until a script needs the rules.
@@ -14,7 +18,7 @@ class Sheet {
   readonly parentStyleSheet = null;
   readonly ownerRule = null;
   readonly ownerNode: HTMLElement;
-  disabled = false;
+  #disabled = false;
   readonly #parse: (text: string) => Rules;
   readonly #text: string;
   readonly #media: Rules;
@@ -28,6 +32,11 @@ class Sheet {
     this.#media = parse("");
   }
 
+  get disabled(): boolean { return this.#disabled; }
+  set disabled(value: boolean) {
+    changes++;
+    this.#disabled = Boolean(value);
+  }
   #parsed(): Rules { return this.#rules ??= this.#parse(this.#text); }
 
   get href(): string | null {
@@ -42,10 +51,15 @@ class Sheet {
   set media(text: MediaList | string) { this.media.mediaText = String(text); }
   get cssRules(): CSSRuleList { return this.#parsed().cssRules; }
   get rules(): CSSRuleList { return this.cssRules; }
-  insertRule(rule: string, index?: number): number { return this.#parsed().insertRule(rule, index); }
-  deleteRule(index: number): void { this.#parsed().deleteRule(index); }
-  addRule(selector?: string, style?: string, index?: number): number { return this.#parsed().addRule(selector, style, index); }
-  removeRule(index?: number): void { this.#parsed().removeRule(index); }
+  /** For methods that change the rules. */
+  #changing(): Rules {
+    changes++;
+    return this.#parsed();
+  }
+  insertRule(rule: string, index?: number): number { return this.#changing().insertRule(rule, index); }
+  deleteRule(index: number): void { this.#changing().deleteRule(index); }
+  addRule(selector?: string, style?: string, index?: number): number { return this.#changing().addRule(selector, style, index); }
+  removeRule(index?: number): void { this.#changing().removeRule(index); }
 
   /** The CSS with the changes that scripts made to the rules. */
   toCSS(): string {

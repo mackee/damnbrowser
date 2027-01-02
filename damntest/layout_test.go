@@ -2,7 +2,8 @@ package damntest_test
 
 import (
 	"context"
-	"errors"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,28 +13,44 @@ import (
 )
 
 // fakeLayout takes the box of an element from its class.
-type fakeLayout map[string]damntest.Box
+type fakeLayout map[string]damnbrowser.Box
 
-func (f fakeLayout) Measure(_ context.Context, _ *damnbrowser.Page, html, selector string) (damntest.Box, error) {
-	_, after, found := strings.Cut(html, strings.Trim(selector, "[]"))
-	if !found {
-		return damntest.Box{}, errors.New("no element is marked")
-	}
-	before := html[:len(html)-len(after)]
-	tag := before[strings.LastIndex(before, "<"):]
-	for class, box := range f {
-		if strings.Contains(tag, `class="`+class+`"`) {
-			return box, nil
+func (fakeLayout) Window() (width, height int) { return 800, 600 }
+func (fakeLayout) Matches(string) bool         { return false }
+func (f fakeLayout) Arrange(_ context.Context, doc damnbrowser.LayoutDocument) (damnbrowser.Arrangement, error) {
+	return arrangement{f, regexp.MustCompile(`<[a-z][^>]* data-damnbrowser-id="\d+">`).FindAllString(doc.HTML, -1)}, nil
+}
+
+type arrangement struct {
+	fakeLayout
+	tags []string
+}
+
+func (arrangement) Style(int, string) string { return "" }
+func (arrangement) Close()                   {}
+
+func (a arrangement) Box(id int) damnbrowser.Box {
+	for class, box := range a.fakeLayout {
+		if strings.Contains(a.tags[id], `class="`+class+`"`) {
+			return box
 		}
 	}
-	return damntest.Box{Visible: true, InWindow: true}, nil
+	return damnbrowser.Box{Width: 10, Height: 10, Visible: true}
+}
+
+// At has a div above everything at 500, 500.
+func (a arrangement) At(x, y float64) int {
+	if x == 500 && y == 500 {
+		return slices.IndexFunc(a.tags, func(tag string) bool { return strings.HasPrefix(tag, "<div") })
+	}
+	return -1
 }
 
 func TestLayout(t *testing.T) {
 	t.Parallel()
 	url := serve(t)
 	f := &failing{TB: t}
-	layout := fakeLayout{"gone": {}, "under": {Visible: true, InWindow: true, CoveredBy: "<div>"}, "below": {Visible: true, X: 1, Y: 900}}
+	layout := fakeLayout{"gone": {}, "under": {X: 490, Y: 490, Width: 20, Height: 20, Visible: true}, "below": {X: 1, Y: 900, Width: 20, Height: 20, Visible: true}}
 	page := damntest.Config{Layout: layout, Timeout: 200 * time.Millisecond}.Open(f, url+"/styled")
 	for _, test := range []struct {
 		run  func()
@@ -81,7 +98,7 @@ func TestNoLayout(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); page.Locator("h1").ExpectInWindow() }()
 	<-done
-	if !strings.Contains(f.message, "Config.Layout is not set") {
+	if !strings.Contains(f.message, "the browser has no Layout") {
 		t.Errorf("the message is %q", f.message)
 	}
 }

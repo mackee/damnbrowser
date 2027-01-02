@@ -1,24 +1,12 @@
 package damntest
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/mackee/damnbrowser"
 )
 
-// Layout computes where elements are. The module github.com/mackee/damnlayout
-// has one. Implementations have to be safe for concurrent use, as parallel
-// tests can share them.
-type Layout interface {
-	// Measure lays out html, which is a Snapshot of page, and returns the box of
-	// the element that the CSS selector matches. It can load style sheets and
-	// images with page.Fetch.
-	Measure(ctx context.Context, page *damnbrowser.Page, html, selector string) (Box, error)
-}
-
-// Box is what a Layout knows about an element.
+// Box is what the layout says about an element.
 type Box struct {
 	// X and Y are the distance of the upper left corner from that of the page,
 	// before anyone scrolls, in CSS pixels.
@@ -58,25 +46,25 @@ const hiddenByCSS = "the element is hidden by CSS"
 
 func (l *Locator) measured(method string, check func(Box) string) {
 	l.p.t.Helper()
-	if l.p.layout == nil {
-		l.p.t.Fatalf("%s.%s: Config.Layout is not set", l, method)
+	if !l.p.layout {
+		l.p.t.Fatalf("%s.%s: the browser has no Layout", l, method)
 	}
 	l.p.attempt(l.String()+"."+method, false, func() (string, error) { return l.measure(check) })
 }
 
 // measure returns what check says about the box of the element, or why there is none.
 func (l *Locator) measure(check func(Box) string) (obstacle string, err error) {
-	v, err := l.p.locators("call(" + quote(l.chain) + ", (e) => __browser.snapshot(e))")
+	v, err := l.p.locators("call(" + quote(l.chain) + ", (e) => __browser.inspect(e))")
 	if err != nil {
 		return "", err
 	}
-	html, found := strings.CutPrefix(v, "=")
+	data, found := strings.CutPrefix(v, "=")
 	if !found {
 		return v, nil
 	}
-	box, err := l.p.layout.Measure(l.p.t.Context(), l.p.page, html, "[data-damnbrowser-marked]")
-	if err != nil {
-		return "", fmt.Errorf("layout: %w", err)
+	var box Box
+	if err := json.Unmarshal([]byte(data), &box); err != nil {
+		return "", err
 	}
 	return check(box), nil
 }

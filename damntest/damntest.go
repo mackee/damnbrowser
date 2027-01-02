@@ -43,10 +43,10 @@ type Config struct {
 	Browser *damnbrowser.Browser
 	// Timeout is how long each method waits. Zero means 5s.
 	Timeout time.Duration
-	// Layout makes ExpectVisible and ExpectHidden see what style sheets hide, and
-	// actions fail if something covers the element. Without one, pages have no
-	// layout.
-	Layout Layout
+	// Layout is the one of Browser, for short. With one, ExpectVisible and
+	// ExpectHidden see what style sheets hide, and actions fail if something covers
+	// the element.
+	Layout damnbrowser.Layout
 }
 
 // Page is a page under test.
@@ -54,7 +54,8 @@ type Page struct {
 	t       testing.TB
 	page    *damnbrowser.Page
 	timeout time.Duration
-	layout  Layout
+	// layout is whether the layout matters.
+	layout bool
 }
 
 // Open opens a page with the default settings. It is closed when the test ends.
@@ -73,6 +74,9 @@ func (c Config) Open(t testing.TB, url string) *Page {
 	if b.Logger == nil {
 		b.Logger = slog.New(slog.NewTextHandler(t.Output(), nil))
 	}
+	if c.Layout != nil {
+		b.Layout = c.Layout
+	}
 	if c.Timeout == 0 {
 		c.Timeout = 5 * time.Second
 	}
@@ -81,18 +85,17 @@ func (c Config) Open(t testing.TB, url string) *Page {
 		t.Fatalf("Open(%q): %v", url, err)
 	}
 	t.Cleanup(page.Close)
-	return &Page{t: t, page: page, timeout: c.Timeout, layout: c.Layout}
+	return &Page{t: t, page: page, timeout: c.Timeout, layout: b.Layout != nil}
 }
 
 // Browser returns the page for what this package does not cover.
 func (p *Page) Browser() *damnbrowser.Page { return p.page }
 
-// WithoutLayout returns the same page without Config.Layout. Use it for menus,
-// tooltips and the like that a script puts next to another element. Scripts
-// measure every element as zero, so the layout has them in the wrong place.
+// WithoutLayout returns the same page, but its methods ignore the layout. Use it
+// where the layout engine has an element in the wrong place.
 func (p *Page) WithoutLayout() *Page {
 	q := *p
-	q.layout = nil
+	q.layout = false
 	return &q
 }
 

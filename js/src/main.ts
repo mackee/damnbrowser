@@ -1,6 +1,7 @@
 // The entry point of the bundle that damnbrowser.go runs before a page.
 import { createEnvironment, type Carried, type Environment } from "./environment.js";
 import { createFetch, type Wire } from "./fetch.js";
+import type { LayoutHost } from "./layout.js";
 import { moduleName } from "./module-name.js";
 import type { FrameHost, Host, Navigation, Win } from "./page.js";
 
@@ -26,7 +27,19 @@ const frames: FrameHost = {
   parent: (id) => frame("parent", id) as number,
   closed: (id) => frame("closed", id) as boolean,
 };
+const layout = take<(operation: keyof LayoutHost | "window", ...args: (string | number)[]) => unknown>("layout");
+const [width, height] = (layout("window") as string).split(" ").map(Number);
+const layoutHost: LayoutHost | undefined = height ? {
+  width: width!,
+  height,
+  matches: (media) => layout("matches", media) as boolean,
+  arrange: (html, base) => void layout("arrange", html, base),
+  box: (id) => layout("box", id) as string,
+  style: (id, property) => layout("style", id, property) as string,
+  at: (x, y) => layout("at", x, y) as number,
+} : undefined;
 const host: Host = {
+  ...(layoutHost && { layout: layoutHost }),
   fetchText: take("script"),
   parse: take("parse"),
   importModule: (src) => import(moduleName(src)),

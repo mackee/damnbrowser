@@ -63,6 +63,9 @@ type Browser struct {
 	// Page.Frame to work with them. Each has an interpreter of its own, so pages
 	// with many iframes take longer and need more memory.
 	LoadFrames bool
+	// Layout tells pages how large their elements are and what style sheets do to
+	// them. If it is nil, all elements measure zero.
+	Layout Layout
 }
 
 type script struct {
@@ -100,7 +103,7 @@ func (b *Browser) Open(ctx context.Context, url string) (*Page, error) {
 }
 
 func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
-	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, session: map[string]json.RawMessage{}, cookies: b.Jar, local: b.LocalStorage}
+	p := &Page{ctx: ctx, log: b.Logger, agent: b.UserAgent, session: map[string]json.RawMessage{}, cookies: b.Jar, local: b.LocalStorage, layout: b.Layout}
 	p.framing, p.tree, p.left = b.LoadFrames, &tree{windows: map[int]*Page{}, apart: map[string]*LocalStorage{}}, maxNavigations
 	p.id = p.tree.add(p)
 	if p.local == nil {
@@ -195,6 +198,7 @@ type Page struct {
 	client  *http.Client
 	cookies *CookieJar
 	local   *LocalStorage
+	layout  Layout
 	// session holds sessionStorage by origin.
 	session map[string]json.RawMessage
 	visits  []*visit
@@ -248,6 +252,8 @@ type document struct {
 	// moduleBytes is the size of modules.
 	moduleBytes int
 	exchanges   map[string]*exchange
+	// arrangement is the layout that scripts saw last.
+	arrangement Arrangement
 	js          *spidermonkey.JS
 	web         *web.Web
 }
@@ -269,6 +275,7 @@ func (d *document) close() {
 	}
 	d.frames = nil
 	d.cancel()
+	d.dropArrangement()
 	if d.web != nil {
 		d.web.Close()
 	}
@@ -463,6 +470,9 @@ func (d *document) boot(source string, carried []byte) error {
 		"navigate": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			ok, err := d.navigate(args[0].String())
 			return spidermonkey.ValueOf(ok), err
+		},
+		"layout": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			return d.layoutCall(args)
 		},
 		"frame": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			return d.frameCall(args)

@@ -5,9 +5,22 @@ import { DOMException, FormData as EngineFormData, URL, URLSearchParams } from "
 import { leave, windowOf } from "./navigation.js";
 import { define, type Navigation, type Page } from "./page.js";
 
-const values = new WeakMap<Element, string>();
-const checks = new WeakMap<Element, boolean>();
-const selections = new WeakMap<Element, boolean>();
+/** How often the state of a control has changed, for layout.ts. */
+let changes = 0;
+export const controlChanges = (): number => changes;
+class States<T> extends WeakMap<Element, T> {
+  override set(element: Element, state: T): this {
+    changes++;
+    return super.set(element, state);
+  }
+  override delete(element: Element): boolean {
+    changes++;
+    return super.delete(element);
+  }
+}
+const values = new States<string>();
+const checks = new States<boolean>();
+const selections = new States<boolean>();
 const customErrors = new WeakMap<Element, string>();
 const carets = new WeakMap<Element, [start: number, end: number]>();
 
