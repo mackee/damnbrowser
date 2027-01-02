@@ -49,6 +49,11 @@ type Browser struct {
 	// AllowPrivateNetwork lets pages reach loopback, link-local and private
 	// addresses. Leave it off for pages you do not control.
 	AllowPrivateNetwork bool
+	// Transport sends the requests of pages in place of the network, for example
+	// to the handler of a test: httptest.NewTestServer(t, handler).Client().Transport.
+	// It decides what pages can reach, so AllowPrivateNetwork has no effect. Cookies
+	// and redirects are not its concern.
+	Transport http.RoundTripper
 	// UserAgent is sent with requests and reported by navigator.userAgent.
 	UserAgent string
 	// Logger receives console output and script errors. Nil discards them.
@@ -132,6 +137,9 @@ func (b *Browser) open(ctx context.Context, pageURL string) (*Page, error) {
 
 // client returns the client for all requests of a page.
 func (b *Browser) client(jar *CookieJar) *http.Client {
+	if b.Transport != nil {
+		return &http.Client{Transport: &transport{base: b.Transport, cookies: jar}, CheckRedirect: follow}
+	}
 	dialer := &net.Dialer{Control: func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
@@ -142,10 +150,8 @@ func (b *Browser) client(jar *CookieJar) *http.Client {
 		}
 		return nil
 	}}
-	return &http.Client{
-		Transport:     &transport{&http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true}, jar},
-		CheckRedirect: follow,
-	}
+	own := &http.Transport{DialContext: dialer.DialContext, ForceAttemptHTTP2: true}
+	return &http.Client{Transport: &transport{base: own, cookies: jar, own: own}, CheckRedirect: follow}
 }
 
 func orDefault(d, def time.Duration) time.Duration {

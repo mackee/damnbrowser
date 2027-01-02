@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"testing"
 	"time"
@@ -44,6 +45,9 @@ type Config struct {
 	Browser *damnbrowser.Browser
 	// Timeout is how long each method waits. Zero means 5s.
 	Timeout time.Duration
+	// Transport is the one of Browser, for short. The one of the client of
+	// httptest.NewTestServer connects pages to the server without a port.
+	Transport http.RoundTripper
 	// Layout is the one of Browser, for short. With one, ExpectVisible and
 	// ExpectHidden see what style sheets hide, and actions fail if something covers
 	// the element.
@@ -75,6 +79,9 @@ func (c Config) Open(t testing.TB, url string) *Page {
 	}
 	if b.Logger == nil {
 		b.Logger = slog.New(slog.NewTextHandler(t.Output(), nil))
+	}
+	if c.Transport != nil {
+		b.Transport = c.Transport
 	}
 	if c.Layout != nil {
 		b.Layout = c.Layout

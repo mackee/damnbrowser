@@ -37,10 +37,10 @@ func TestOriginHeader(t *testing.T) {
 		{sender{use: embedding, page: page, quiet: false}, "GET", "https://other.com/", ""},
 	} {
 		var got http.Header
-		tr := &transport{answer(func(r *http.Request) *http.Response {
+		tr := &transport{base: answer(func(r *http.Request) *http.Response {
 			got = r.Header
 			return &http.Response{Header: http.Header{}, Body: http.NoBody}
-		}), NewCookieJar()}
+		}), cookies: NewCookieJar()}
 		req, err := http.NewRequestWithContext(context.WithValue(t.Context(), senderKey{}, tt.s), tt.method, tt.url, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -212,7 +212,7 @@ func TestPreflight(t *testing.T) {
 		{"other site", including, "https://other.com/", "DELETE", nil, 404, nil, "", true},
 	} {
 		asked, sent := "", false
-		tr := &transport{answer(func(r *http.Request) *http.Response {
+		tr := &transport{base: answer(func(r *http.Request) *http.Response {
 			if r.Method == http.MethodOptions {
 				asked = r.Header.Get("Access-Control-Request-Method") + " " + r.Header.Get("Access-Control-Request-Headers")
 				if r.Header.Get("Cookie") != "" || r.Header.Get("Origin") != from || r.Body != nil {
@@ -222,7 +222,7 @@ func TestPreflight(t *testing.T) {
 			}
 			sent = true
 			return &http.Response{StatusCode: 200, Header: allow("", ""), Body: http.NoBody}
-		}), NewCookieJar()}
+		}), cookies: NewCookieJar()}
 		tr.cookies.store(page, "sid=1; domain=example.com", false)
 		req, err := http.NewRequestWithContext(context.WithValue(t.Context(), senderKey{}, sender{use: tt.use, page: page}), tt.method, tt.url, strings.NewReader("x"))
 		if err != nil {

@@ -120,6 +120,15 @@ func TestLogin(t *testing.T) {
 
 Each method waits up to 5 seconds until it can succeed, and ends the test with a message if it cannot. `Config` changes the timeout and lets tests share a login. As there is no layout, these tests cannot notice that something is covered, off the screen or hidden by a stylesheet. `Config.Layout` accepts a layout engine that adds this, see `Browser.Layout`. Otherwise keep some tests in a real browser for that.
 
+With [`httptest.NewTestServer`](https://pkg.go.dev/net/http/httptest#NewTestServer) the app needs no port, and pages can have the URLs of production:
+
+```go
+server := httptest.NewTestServer(t, handler)
+page := damntest.Config{Transport: server.Client().Transport}.Open(t, "https://app.example.com/")
+```
+
+All requests go to the handler then, also those to other hosts. Without `damntest`, set `Browser.Transport`.
+
 Tests can answer dialogs, also the question whether to leave a page with unsaved changes. Without an answer, dialogs are dismissed, and such pages are left:
 
 ```go
@@ -151,7 +160,7 @@ page.ExpectURL("/edit")
 
 ## Pages you do not trust
 
-- Pages cannot connect to loopback, link-local or private addresses unless you set `AllowPrivateNetwork`.
+- Pages cannot connect to loopback, link-local or private addresses unless you set `AllowPrivateNetwork`, or a `Transport` of your own, which decides itself.
 - Always pass a context with a deadline. `WaitIdle` has a time limit, but a script in an endless loop runs until the context ends.
 - Each document has an interpreter of its own, limited to 1 GiB of memory, or 512 MiB in an iframe. With `LoadFrames`, a page can therefore use much more in total. An iframe cannot take the page to another URL unless it has the same origin or you have just acted in it. A page, script or response may be up to 64 MiB, and all modules of a document together up to 256 MiB.
 - The same-origin policy is not enforced. A page can read any public URL that your process can reach, but not as the user who is logged in there: requests by scripts only carry cookies to the site of the page, and scripts only see the answer of another origin there if it allows that with CORS headers. Links and forms from other sites respect `SameSite`.

@@ -138,6 +138,15 @@ func origin(u *url.URL) string { return u.Scheme + "://" + u.Host }
 type transport struct {
 	base    http.RoundTripper
 	cookies *CookieJar
+	// own is base unless that is Browser.Transport, which others can use too.
+	own *http.Transport
+}
+
+// CloseIdleConnections is called by the method of http.Client.
+func (t *transport) CloseIdleConnections() {
+	if t.own != nil {
+		t.own.CloseIdleConnections()
+	}
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {

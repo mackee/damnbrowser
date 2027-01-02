@@ -62,11 +62,10 @@ func testShopping(t *testing.T) {
 
 	// The server stops when the test ends, and a panic in a handler fails the test.
 	server := httptest.NewTestServer(t, newApp())
-	// Pages connect through the loopback interface, not the in-memory network
-	// that only server.Client reaches.
-	server.Start()
-
-	page := damntest.Open(t, server.URL)
+	client := server.Client()
+	// Through this transport, all requests reach the server, without a port and
+	// whatever their host is.
+	page := damntest.Config{Transport: client.Transport}.Open(t, "https://shop.example.com/")
 	items := page.GetByRole("listitem")
 	items.ExpectCount(1)
 
