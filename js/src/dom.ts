@@ -1,11 +1,13 @@
 // Corrections to linkedom, and the parts of Element that need layout.
 import { DOMException, setTimeout } from "./intrinsics.js";
 import { report } from "./report.js";
-import { define, ownerOf, type Page, type Win } from "./page.js";
+import { define, type Host, ownerOf, type Page, type Win } from "./page.js";
 
 const rect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON() { return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; } });
 
-export function installDOM({ win, document }: Page): void {
+export function installDOM({ win, document, host }: Page): void {
+  installParser(win, host);
+  installPositions(win);
   installObservers(win);
   installGeometry(win);
   installInsertAdjacent(win);
@@ -14,6 +16,7 @@ export function installDOM({ win, document }: Page): void {
   installStylePriority(document);
   installCreateElement(document);
   installConstructors(win, document);
+  installAdoption(document);
   installEventDefaults(win);
   installCustomElementChecks(win);
   define(document, "implementation", {
@@ -26,6 +29,64 @@ export function installDOM({ win, document }: Page): void {
   });
   define(document, "getElementsByName", (name: string) =>
     [...document.querySelectorAll("[name]")].filter((element) => element.getAttribute("name") === String(name)));
+}
+
+/** linkedom takes the first element for the root. Sanitizers parse text that has no html element. */
+function installParser(win: Win, host: Host): void {
+  const { prototype } = win.DOMParser;
+  const { parseFromString } = prototype;
+  define(prototype, "parseFromString", function (this: DOMParser, source: string, type: DOMParserSupportedType) {
+    const text = String(source);
+    return parseFromString.call(this, type === "text/html" ? host.parse(text.replaceAll("\0", "\ufffd")) : text, type);
+  });
+}
+
+const POSITIONS = { DISCONNECTED: 1, PRECEDING: 2, FOLLOWING: 4, CONTAINS: 8, CONTAINED_BY: 16, IMPLEMENTATION_SPECIFIC: 32 };
+
+/** linkedom lacks these constants, and compares how deep nodes are instead of their order. */
+function installPositions(win: Win): void {
+  for (const [name, value] of Object.entries(POSITIONS)) {
+    for (const target of [win.Node, win.Node.prototype]) define(target, `DOCUMENT_POSITION_${name}`, value);
+  }
+  const trees = new WeakMap<Node, number>();
+  let count = 0;
+  const number = (root: Node) => {
+    if (!trees.has(root)) trees.set(root, ++count);
+    return trees.get(root)!;
+  };
+  define(win.Node.prototype, "compareDocumentPosition", function (this: Node, other: Node): number {
+    if (this === other) return 0;
+    const [own, others] = [pathTo(this), pathTo(other)];
+    const { PRECEDING, FOLLOWING } = POSITIONS;
+    if (own[0] !== others[0]) {
+      return POSITIONS.DISCONNECTED + POSITIONS.IMPLEMENTATION_SPECIFIC + (number(own[0]!) < number(others[0]!) ? FOLLOWING : PRECEDING);
+    }
+    let depth = 1;
+    while (own[depth] && own[depth] === others[depth]) depth++;
+    const [from, to] = [own[depth], others[depth]];
+    if (!from) return POSITIONS.CONTAINED_BY + FOLLOWING;
+    if (!to) return POSITIONS.CONTAINS + PRECEDING;
+    return isBefore(from, to) ? FOLLOWING : PRECEDING;
+  });
+}
+
+/** A node and those around it, the outermost first. */
+function pathTo(node: Node): Node[] {
+  const path = [];
+  for (let at: Node | null = node; at; at = at.parentNode) path.unshift(at);
+  return path;
+}
+
+/** Looks in both directions at once, as siblings are mostly near to each other. */
+function isBefore(node: Node, sibling: Node): boolean {
+  let [next, previous]: (Node | null)[] = [node, node];
+  while (next && previous) {
+    next = next.nextSibling;
+    previous = previous.previousSibling;
+    if (next === sibling) return true;
+    if (previous === sibling) return false;
+  }
+  return next !== null;
 }
 
 /** linkedom keeps the case of names. It also makes the elements of createElementNS, which must, with createElement. */
@@ -41,6 +102,20 @@ function installCreateElement(document: Document): void {
     } finally {
       exact = false;
     }
+  });
+}
+
+/** linkedom lacks adoptNode. */
+function installAdoption(document: Document): void {
+  const adopt = (node: Node, owner: Document) => {
+    Object.assign(node, { ownerDocument: owner });
+    for (const child of node.childNodes) adopt(child, owner);
+  };
+  define(ownerOf(document, "createTextNode")!, "adoptNode", function (this: Document, node: Node) {
+    if (node.nodeType === 9) throw new DOMException("a document cannot be adopted", "NotSupportedError");
+    node.parentNode?.removeChild(node);
+    adopt(node, this);
+    return node;
   });
 }
 

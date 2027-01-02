@@ -211,3 +211,22 @@ test("other elements do not load", async () => {
   await tick();
   expect(marks).toEqual([]);
 });
+
+test("scripts of parsers stay inert in other documents and as copies", () => {
+  const { win, document } = openPage("<template><script>marks.push('template')</script></template>");
+  marks.length = 0;
+  const html = "<div><script>marks.push('inert')</script></div>";
+  const parsed = () => new win.DOMParser().parseFromString(`<html><head></head><body>${html}</body></html>`, "text/html").querySelector("div")!;
+  document.body.append(document.importNode(parsed(), true), parsed().cloneNode(true), document.adoptNode(parsed()), parsed().querySelector("script")!);
+  const holder = document.createElement("p");
+  holder.innerHTML = html;
+  document.body.append(holder.cloneNode(true), holder.querySelector("script")!.cloneNode(true));
+  const fragment = document.createDocumentFragment();
+  fragment.append(holder.querySelector("script")!);
+  document.body.append(fragment.cloneNode(true));
+  expect(marks).toEqual([]);
+  const own = document.createElement("script");
+  own.textContent = "marks.push('own')";
+  document.body.append(own.cloneNode(true), document.querySelector("template")!.content.cloneNode(true));
+  expect(marks).toEqual(["own", "template"]);
+});

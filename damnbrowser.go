@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -334,11 +335,16 @@ func (p *Page) Snapshot() (string, error) { return p.eval("__browser.snapshot()"
 // Eval runs src in the page and returns its value converted to a string.
 func (p *Page) Eval(src string) (string, error) { return p.eval(src) }
 
-// parseDocument normalizes a page with an HTML5 parser, because linkedom does
-// not supply the html, head and body tags a page leaves out.
+// parseDocument decodes a page and normalizes its HTML.
 func parseDocument(body []byte, contentType string) (string, error) {
 	enc, _, _ := charset.DetermineEncoding(body, contentType)
-	doc, err := html.Parse(enc.NewDecoder().Reader(bytes.NewReader(body)))
+	return normalize(enc.NewDecoder().Reader(bytes.NewReader(body)), true)
+}
+
+// normalize passes a document through an HTML5 parser, because linkedom does
+// not supply the html, head and body tags a page leaves out.
+func normalize(r io.Reader, scripting bool) (string, error) {
+	doc, err := html.ParseWithOptions(r, html.ParseOptionEnableScripting(scripting))
 	if err != nil {
 		return "", err
 	}
@@ -472,6 +478,10 @@ func (d *document) boot(source string, carried []byte) error {
 			code, err := d.script(args[0].String())
 			return spidermonkey.ValueOf(code), err
 		},
+		"parse": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
+			source, err := normalize(strings.NewReader(args[0].String()), false)
+			return spidermonkey.ValueOf(source), err
+		},
 		"navigate": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
 			ok, err := d.navigate(args[0].String())
 			return spidermonkey.ValueOf(ok), err
@@ -518,7 +528,7 @@ func (d *document) boot(source string, carried []byte) error {
 	if _, err := d.eval(pageJS + "\n;0"); err != nil {
 		return fmt.Errorf("load page environment: %w", err)
 	}
-	args, err := json.Marshal([]string{source, d.url.String(), d.page.agent})
+	args, err := json.Marshal([]string{source, href(d.url), d.page.agent})
 	if err != nil {
 		return err
 	}

@@ -90,10 +90,32 @@ func TestFinalURL(t *testing.T) {
 		{"/a?to=/b#own", "/b#own"},
 		{"/a?to=/b%23new#own", "/b#new"},
 		{"/a", "/a"},
+		{`/a#/\b|{c}^%5C`, `/a#/\b|{c}^%5C`},
+		{"/a#b c", "/a#b%20c"},
 	} {
 		if got := eval(t, open(t, &damnbrowser.Browser{}, url+tt.open), "location.href"); got != url+tt.want {
 			t.Errorf("open %s: location is %s, want %s", tt.open, got, tt.want)
 		}
+	}
+}
+
+// Angular sanitizes HTML with documents like the first one.
+func TestDOMParser(t *testing.T) {
+	p := open(t, &damnbrowser.Browser{}, handle(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<p>page</p>") }))
+	for source, want := range map[string]string{
+		"<body><remove></remove><p>a</p>": "<html><head></head><body><remove></remove><p>a</p></body></html>",
+		"a<td>b":                          "<html><head></head><body>ab</body></html>",
+		"":                                "<html><head></head><body></body></html>",
+		"<title>t</title><noscript><p>n</noscript>": "<html><head><title>t</title><noscript></noscript></head><body><p>n</p></body></html>",
+		"a\x00b": "<html><head></head><body>a\ufffdb</body></html>",
+	} {
+		got := eval(t, p, fmt.Sprintf("new DOMParser().parseFromString(%+q, 'text/html').documentElement.outerHTML", source))
+		if got != want {
+			t.Errorf("%q is parsed as %s, want %s", source, got, want)
+		}
+	}
+	if got := eval(t, p, `new DOMParser().parseFromString("<a><b/></a>", "text/xml").documentElement.localName + document.body.textContent`); got != "apage" {
+		t.Error(got)
 	}
 }
 

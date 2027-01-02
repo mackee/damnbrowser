@@ -263,3 +263,56 @@ test("nodes that have a constructor", () => {
   expect(new Text().constructor).toBe(Text);
   expect(() => (Text as unknown as () => void)()).toThrow(TypeError);
 });
+
+test("DOMParser gets the HTML with the tags that it leaves out", () => {
+  const parse = vi.fn((html: string) => `<html><head></head><body>${html}</body></html>`);
+  const { win } = openPage("", { parse });
+  const parser = new win.DOMParser();
+  expect(parser.parseFromString("<p>a\0</p>", "text/html").body.innerHTML).toBe("<p>a\ufffd</p>");
+  expect(parser.parseFromString(1 as unknown as string, "text/html").body.textContent).toBe("1");
+  expect(parser.parseFromString("<a></a>", "text/xml").documentElement.localName).toBe("a");
+  expect(parse.mock.calls).toEqual([["<p>a\ufffd</p>"], ["1"]]);
+});
+
+test("the positions of nodes follow their order", () => {
+  const { win, document } = openPage("<p>a<b>b</b></p><div><i></i></div>");
+  // linkedom keeps the doctype out of the tree.
+  const inOrder = (node: Node): Node[] => [node, ...[...node.childNodes].filter((child) => child.nodeType !== 10).flatMap(inOrder)];
+  const nodes = inOrder(document);
+  expect(nodes.map((node) => node.nodeName).join(" ")).toBe("#document HTML HEAD BODY P #text B #text DIV I");
+  const contains = (a: Node, b: Node | null): boolean => b !== null && (b.parentNode === a || contains(a, b.parentNode));
+  for (const [i, a] of nodes.entries()) {
+    for (const [j, b] of nodes.entries()) {
+      const want = i === j ? 0 : i < j ? 4 + (contains(a, b) ? 16 : 0) : 2 + (contains(b, a) ? 8 : 0);
+      expect(a.compareDocumentPosition(b), `${i} ${j}`).toBe(want);
+    }
+  }
+  const list = document.querySelector("div")!;
+  list.innerHTML = "<i></i>".repeat(7);
+  for (const [i, a] of [...list.children].entries()) {
+    for (const [j, b] of [...list.children].entries()) if (i !== j) expect(a.compareDocumentPosition(b), `${i} ${j}`).toBe(i < j ? 4 : 2);
+  }
+  const apart = document.createElement("p");
+  const positions = [apart.compareDocumentPosition(document.body), document.body.compareDocumentPosition(apart)];
+  expect(positions.toSorted()).toEqual([35, 37]);
+  expect(apart.compareDocumentPosition(document.body)).toBe(positions[0]);
+  const { Node } = win as unknown as { Node: typeof globalThis.Node };
+  expect([Node.DOCUMENT_POSITION_DISCONNECTED, Node.DOCUMENT_POSITION_PRECEDING, Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_CONTAINS,
+    Node.DOCUMENT_POSITION_CONTAINED_BY, apart.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC]).toEqual([1, 2, 4, 8, 16, 32]);
+});
+
+test("adoptNode moves a node with its content between documents", () => {
+  const { document } = openPage();
+  const other = document.implementation.createHTMLDocument();
+  other.body.innerHTML = "<p><b>b</b></p>";
+  const p = other.querySelector("p")!;
+  expect(document.adoptNode(p)).toBe(p);
+  expect(other.body.innerHTML).toBe("");
+  expect(p.parentNode).toBe(null);
+  // Not toBe, which would print the documents.
+  const owned = (by: Document) => [p, p.firstChild!, p.firstChild!.firstChild!].map((node) => node.ownerDocument === by);
+  expect(owned(document)).toEqual([true, true, true]);
+  other.adoptNode(p);
+  expect(owned(other)).toEqual([true, true, true]);
+  expect(() => document.adoptNode(other)).toThrow(expect.objectContaining({ name: "NotSupportedError" }));
+});

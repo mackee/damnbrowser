@@ -1,4 +1,4 @@
-import { parseHTML } from "linkedom";
+import { DOMParser, parseHTML } from "linkedom";
 import { vi } from "vitest";
 import { type Carried, createEnvironment } from "../src/environment.js";
 import type { Host, Local, Win } from "../src/page.js";
@@ -9,7 +9,7 @@ import { decode, encode, Items } from "../src/storage.js";
 const pristine = new Map<object, PropertyDescriptorMap>();
 {
   const { document } = parseHTML("<html><head></head><body></body></html>");
-  const samples = [document, document.createDocumentFragment(), document.createTextNode(""), document.createElement("div").classList, document.createElement("div").style,
+  const samples = [document, new DOMParser(), document.createDocumentFragment(), document.createTextNode(""), document.createElement("div").classList, document.createElement("div").style,
     ...["div", "select", "option", "script", "style", "link", "template", "input", "a", "textarea", "button",
       "form", "label", "fieldset", "details", "optgroup", "output", "iframe"].map((tag) => document.createElement(tag))];
   for (const sample of samples) {
@@ -52,7 +52,7 @@ export function openPage(html = "", options: Partial<Host> & { url?: string; fet
   const navigate = vi.fn<Host["navigate"]>();
   const env = createEnvironment(
     win,
-    { fetchText: () => "", importModule: async () => undefined, navigate, cookies: () => "", setCookie() {}, local: localStore(), ...host },
+    { fetchText: () => "", parse: (source) => source, importModule: async () => undefined, navigate, cookies: () => "", setCookie() {}, local: localStore(), ...host },
     `<!DOCTYPE html><html><head></head><body>${html}</body></html>`,
     url,
     "test-agent",

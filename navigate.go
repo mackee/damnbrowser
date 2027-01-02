@@ -343,7 +343,7 @@ func (p *Page) arrive(u *url.URL) {
 		p.visits = slices.Replace(p.visits, p.current, p.current+1, split...)
 		p.current = at
 	}
-	v.Entries[v.Index].Href = u.String()
+	v.Entries[v.Index].Href = href(u)
 }
 
 // traverse returns the visit and the entry that are delta entries before the
@@ -408,4 +408,16 @@ func (d *document) start(source, referrer string) error {
 		return err
 	}
 	return d.boot(source, args)
+}
+
+// href writes a URL as browsers do, which leave more characters of a fragment
+// as they are than package url.
+func href(u *url.URL) string {
+	raw := u.RawFragment
+	if raw == "" || strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' || strings.ContainsRune("\"<>`", r) }) {
+		return u.String()
+	}
+	before := *u
+	before.Fragment, before.RawFragment = "", ""
+	return before.String() + "#" + raw
 }

@@ -30,6 +30,9 @@ export class Scripts {
   readonly #parsed: HTMLScriptElement[];
   /** Elements that already had their one chance to load. */
   readonly #seen = new WeakSet<Element>();
+  /** Scripts from a parser that does not run them. Unlike the others they pass that on to their clones. */
+  readonly #inert = new WeakSet<Element>();
+  #hasInert = false;
   #parsing = false;
   readonly #frames: Frames;
 
@@ -42,6 +45,7 @@ export class Scripts {
       (s) => scriptKind(s.getAttribute("type")) !== "data" && !s.hasAttribute("nomodule"),
     );
     this.#installParser();
+    this.#installCopies();
     this.#installInsertion();
   }
 
@@ -101,7 +105,7 @@ export class Scripts {
     const element = node as Element;
     for (const child of [...element.children]) this.#visit(child);
     if (element.localName === "iframe") this.#frames.attach(element);
-    if (this.#seen.has(element) || !element.isConnected) return;
+    if (this.#seen.has(element) || this.#inert.has(element) || !element.isConnected) return;
     if (element.localName === "script") {
       const kind = scriptKind(element.getAttribute("type"));
       const src = element.getAttribute("src");
@@ -136,10 +140,41 @@ export class Scripts {
         } finally {
           scripts.#parsing = false;
         }
-        for (const script of this.querySelectorAll("script")) scripts.#seen.add(script);
+        scripts.#disable(this);
         scripts.#frames.attachAll(this);
       },
     });
+  }
+
+  #disable(root: ParentNode): void {
+    for (const script of root.querySelectorAll("script")) {
+      this.#inert.add(script);
+      this.#hasInert = true;
+    }
+  }
+
+  /** The other parser, and the copies of what the parsers made. */
+  #installCopies(): void {
+    const scripts = this;
+    const { win, document } = this.#page;
+    const { prototype } = win.DOMParser;
+    const parse = prototype.parseFromString;
+    define(prototype, "parseFromString", function (this: DOMParser, source: string, type: DOMParserSupportedType) {
+      const parsed = parse.call(this, source, type);
+      scripts.#disable(parsed);
+      return parsed;
+    });
+    const all = (node: Node) => [node, ...((node as Partial<ParentNode>).querySelectorAll?.("script") ?? [])] as Element[];
+    for (const owner of new Set([document.head, document.createDocumentFragment()].map((node) => ownerOf(node, "cloneNode")!))) {
+      const clone = Reflect.get(owner, "cloneNode") as Node["cloneNode"];
+      define(owner, "cloneNode", function (this: Node, deep = false) {
+        const copy = clone.call(this, deep);
+        if (!scripts.#hasInert) return copy;
+        const originals = all(this);
+        for (const [i, script] of all(copy).entries()) if (scripts.#inert.has(originals[i]!)) scripts.#inert.add(script);
+        return copy;
+      });
+    }
   }
 
   /** All ways to insert a node end in one of linkedom's insertBefore. */

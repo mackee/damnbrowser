@@ -6,6 +6,8 @@ export interface Host {
   /** Fetches the source of a script. */
   fetchText(url: string): string | Promise<string>;
   importModule(url: string): Promise<unknown>;
+  /** Supplies the tags that an HTML document leaves out. */
+  parse(html: string): string;
   /** Loads another document once the code that is running has finished. Returns false if that would open a window. */
   navigate(request: Navigation): boolean;
   /** The value of document.cookie at a URL of the document. */

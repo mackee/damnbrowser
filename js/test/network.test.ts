@@ -297,3 +297,20 @@ test("credentials and redirects go along with the request", async () => {
   await request(fetch, (x) => { x.withCredentials = true; });
   expect(modes()).toBe("follow include");
 });
+
+test("a Request takes its URL relative to the page", async () => {
+  const fetch = respond("");
+  const { win, document } = openPage("", { fetch });
+  const { Request } = win as unknown as { Request: typeof globalThis.Request };
+  const request = new Request("api?a", { method: "POST", body: "b" });
+  expect(request).toBeInstanceOf(globalThis.Request);
+  expect(request.url).toBe("https://example.com/dir/api?a");
+  expect(new Request(request, { method: "PUT" }).method).toBe("PUT");
+  class Own extends Request {}
+  expect(new Own("/x")).toBeInstanceOf(Own);
+  expect(() => new Request("https://[")).toThrow(TypeError);
+  document.head.innerHTML = "<base href=//other.example/b/>";
+  expect(new Request("c").url).toBe("https://other.example/b/c");
+  await win.fetch(new Request("c"));
+  expect((fetch.mock.calls[0]![0] as globalThis.Request).url).toBe("https://other.example/b/c");
+});

@@ -2443,7 +2443,13 @@
 		]
 	},
 	"dom/nodes/Document-adoptNode-DocumentFragment-with-host.window.html": {
-		"fail": 7
+		"pass": [
+			"adoptNode() nested \u003ctemplate\u003e elements: all owner documents update",
+			"adoptNode() plain DocumentFragment (no host): adopts and returns it",
+			"adoptNode() template.content into browsing-context document",
+			"adoptNode() template.content: adopts fragment + children, returns it"
+		],
+		"fail": 3
 	},
 	"dom/nodes/Document-adoptNode.html": {
 		"fail": 7
@@ -3930,7 +3936,13 @@
 		"status": "ERROR"
 	},
 	"dom/nodes/Node-constants.html": {
-		"fail": 8
+		"pass": [
+			"Constants for createDocumentPosition on Element object.",
+			"Constants for createDocumentPosition on Node interface object.",
+			"Constants for createDocumentPosition on Node prototype object.",
+			"Constants for createDocumentPosition on Text object."
+		],
+		"fail": 4
 	},
 	"dom/nodes/Node-contains.html": {
 		"status": "ERROR"
@@ -5090,9 +5102,10 @@
 	},
 	"domparsing/DOMParser-parseFromString-html.html": {
 		"pass": [
+			"DOMParser parses HTML tag soup with no problems",
 			"script is found synchronously even when there is a css import"
 		],
-		"fail": 9
+		"fail": 8
 	},
 	"domparsing/DOMParser-parseFromString-stylesheets.html": {
 		"fail": 6
@@ -5134,9 +5147,12 @@
 			"parseFromString as HTML, appendChild",
 			"parseFromString as HTML, svg script, append importNode result",
 			"parseFromString as HTML, svg script, appendChild",
-			"parseFromString as XHTML, script, append cloneNode result"
+			"parseFromString as XHTML, script, append adoptNode result",
+			"parseFromString as XHTML, script, append cloneNode result",
+			"parseFromString as XHTML, script, append importNode result",
+			"parseFromString as XHTML, whole root, append importNode result"
 		],
-		"fail": 8
+		"fail": 5
 	},
 	"domparsing/DOMParser-parseFromString-xml.html": {
 		"pass": [
@@ -5181,9 +5197,9 @@
 	},
 	"domparsing/domparser-spurious-attributes.html": {
 		"pass": [
+			"Using \"\u003e\" and \"\\r\" in an attribute creates no unexpected attributes.",
 			"Using \"\u003e\" and HTML entities in an attribute creates no unexpected attributes."
-		],
-		"fail": 1
+		]
 	},
 	"domparsing/frameless-document-script-already-started.html": {
 		"pass": [
@@ -5367,7 +5383,10 @@
 		]
 	},
 	"domparsing/unclosed-script-already-started.html": {
-		"fail": 4
+		"pass": [
+			"Unclosed \u003cscript\u003e from innerHTML never runs once connected"
+		],
+		"fail": 3
 	},
 	"domparsing/xml-parse-serialize-roundtrip.html": {
 		"fail": 2
@@ -5687,7 +5706,10 @@
 		"fail": 2
 	},
 	"html/dom/aria-element-reflection.html": {
-		"fail": 27
+		"pass": [
+			"Adopting element keeps references."
+		],
+		"fail": 26
 	},
 	"html/dom/documents/dom-tree-accessors/Document.body.html": {
 		"pass": [
@@ -11706,9 +11728,11 @@
 	},
 	"html/semantics/scripting-1/the-script-element/svg-script-fragment-parsed-not-executed-on-clone.html": {
 		"pass": [
+			"A fragment-parsed SVG \u003cscript\u003e does not execute when cloned into the document",
+			"Control: a fragment-parsed HTML \u003cscript\u003e does not execute when cloned into the document",
+			"Deep-cloning a subtree containing a fragment-parsed SVG \u003cscript\u003e does not execute it",
 			"Sanity check: a normally-created SVG \u003cscript\u003e runs when inserted"
-		],
-		"fail": 3
+		]
 	},
 	"html/semantics/scripting-1/the-script-element/text-module/charset-bom.any.html": {
 		"fail": 3

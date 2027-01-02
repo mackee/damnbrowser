@@ -22,6 +22,10 @@ export function installNetwork(page: Page): void {
     const target = input instanceof Request ? input : new URL(String(input), baseURL()).href;
     return activity.track(native(target, init));
   });
+  define(win, "Request", new Proxy(Request, {
+    construct: (Class, [input, ...init]: ConstructorParameters<typeof Request>, target) =>
+      Reflect.construct(Class, [input instanceof Request ? input : new URL(String(input), baseURL()).href, ...init], target) as Request,
+  }));
   define(win, "ProgressEvent", createProgressEvent(win));
   define(win, "XMLHttpRequest", createXMLHttpRequest(page, native));
 }

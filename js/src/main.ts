@@ -28,6 +28,7 @@ const frames: FrameHost = {
 };
 const host: Host = {
   fetchText: take("script"),
+  parse: take("parse"),
   importModule: (src) => import(moduleName(src)),
   navigate: (request: Navigation) => navigate(JSON.stringify(request)),
   cookies: take("cookies"),
