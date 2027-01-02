@@ -10,13 +10,11 @@
 package damnbrowser
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -31,8 +29,6 @@ import (
 
 	spidermonkey "github.com/goccy/go-spidermonkey"
 	"github.com/goccy/go-spidermonkey/compat/web"
-	"golang.org/x/net/html"
-	"golang.org/x/net/html/charset"
 )
 
 //go:embed js/page.bundle.js
@@ -335,24 +331,6 @@ func (p *Page) Snapshot() (string, error) { return p.eval("__browser.snapshot()"
 // Eval runs src in the page and returns its value converted to a string.
 func (p *Page) Eval(src string) (string, error) { return p.eval(src) }
 
-// parseDocument decodes a page and normalizes its HTML.
-func parseDocument(body []byte, contentType string) (string, error) {
-	enc, _, _ := charset.DetermineEncoding(body, contentType)
-	return normalize(enc.NewDecoder().Reader(bytes.NewReader(body)), true)
-}
-
-// normalize passes a document through an HTML5 parser, because linkedom does
-// not supply the html, head and body tags a page leaves out.
-func normalize(r io.Reader, scripting bool) (string, error) {
-	doc, err := html.ParseWithOptions(r, html.ParseOptionEnableScripting(scripting))
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	err = html.Render(&b, doc)
-	return b.String(), err
-}
-
 // script loads the source of a script. The page can get at it, so it is only
 // loaded with cookies from the page's own origin.
 func (d *document) script(u string) (string, error) {
@@ -479,7 +457,7 @@ func (d *document) boot(source string, carried []byte) error {
 			return spidermonkey.ValueOf(code), err
 		},
 		"parse": func(args []spidermonkey.Value) (spidermonkey.Value, error) {
-			source, err := normalize(strings.NewReader(args[0].String()), false)
+			source, err := normalize(d.ctx, args[0].String(), false)
 			return spidermonkey.ValueOf(source), err
 		},
 		"navigate": func(args []spidermonkey.Value) (spidermonkey.Value, error) {

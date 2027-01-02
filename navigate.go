@@ -225,7 +225,7 @@ func (p *Page) install(t *trip, body []byte, res *http.Response) (bool, error) {
 			return false, err
 		}
 	}
-	source, err := parseDocument(body, contentType)
+	source, err := parseDocument(p.ctx, body, contentType)
 	if err != nil {
 		return false, err
 	}
