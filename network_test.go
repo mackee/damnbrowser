@@ -168,7 +168,7 @@ func TestRedirectChains(t *testing.T) {
 		if got := (sender{page: page}).origin(urls); got != tt.origin {
 			t.Errorf("%v: Origin is %q, want %q", tt.chain, got, tt.origin)
 		}
-		for use, want := range map[use]bool{including: tt.including, embedding: tt.including, matching: tt.matching, omitting: false, navigating: true} {
+		for use, want := range map[use]bool{including: tt.including, embedding: tt.including, matching: tt.matching, measuring: tt.matching, omitting: false, navigating: true} {
 			if got := (sender{use: use, page: page}).trusts(urls); got != want {
 				t.Errorf("%v: trusts for use %v is %v", tt.chain, use, got)
 			}
@@ -208,6 +208,7 @@ func TestPreflight(t *testing.T) {
 		{"long accept", including, "https://b.example.com/", "GET", http.Header{"Accept": {strings.Repeat("a", 129)}}, 404, nil, "GET accept", false},
 		{"same origin", including, from + "/x", "DELETE", http.Header{"X-B": {"1"}}, 404, nil, "", true},
 		{"without cookies", omitting, "https://b.example.com/", "DELETE", nil, 404, nil, "", true},
+		{"layout", measuring, "https://b.example.com/", "GET", nil, 404, nil, "", true},
 		{"other site", including, "https://other.com/", "DELETE", nil, 404, nil, "", true},
 	} {
 		asked, sent := "", false

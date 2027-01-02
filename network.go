@@ -27,6 +27,7 @@ const (
 	matching              // fetch with credentials: "same-origin", or loads a script
 	omitting              // fetch with credentials: "omit"
 	embedding             // loads an image, style sheet or font that the page shows but cannot read
+	measuring             // loads one of these for a Layout, which tells the page about it
 )
 
 // sender is the document that makes a request.
@@ -56,7 +57,7 @@ func (s sender) trusts(chain []*url.URL) bool {
 	if s.opaque && s.use != navigating {
 		return false
 	}
-	near := map[use]func(a, b *url.URL) bool{including: sameSite, embedding: sameSite, matching: sameOrigin}[s.use]
+	near := map[use]func(a, b *url.URL) bool{including: sameSite, embedding: sameSite, matching: sameOrigin, measuring: sameOrigin}[s.use]
 	if near == nil {
 		return s.use == navigating
 	}
@@ -162,7 +163,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	urls := chain(req)
 	trusted := s.trusts(urls)
 	// foreign is set if a response is for the page only if the server says so.
-	foreign := s.use != navigating && s.use != embedding && (s.opaque || slices.ContainsFunc(urls, func(u *url.URL) bool { return !sameOrigin(s.page, u) }))
+	foreign := s.use != navigating && s.use != embedding && s.use != measuring && (s.opaque || slices.ContainsFunc(urls, func(u *url.URL) bool { return !sameOrigin(s.page, u) }))
 	if s.page != nil && (!isSafe(req.Method) || foreign) {
 		set("Origin", s.origin(urls))
 	}
@@ -312,15 +313,15 @@ func (p *Page) Fetch(ctx context.Context, url string) (body []byte, contentType 
 	if p.doc == nil {
 		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", p.absent())
 	}
-	return p.doc.fetch(ctx, url)
+	return p.doc.fetch(ctx, embedding, url)
 }
 
-func (d *document) fetch(ctx context.Context, url string) (body []byte, contentType string, err error) {
+func (d *document) fetch(ctx context.Context, use use, url string) (body []byte, contentType string, err error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", err)
 	}
-	body, res, err := d.page.read(ctx, d.sender(embedding, d.site), req)
+	body, res, err := d.page.read(ctx, d.sender(use, d.site), req)
 	if err != nil {
 		return nil, "", fmt.Errorf("damnbrowser: fetch: %w", err)
 	}

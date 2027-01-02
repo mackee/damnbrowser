@@ -96,3 +96,55 @@ func TestLayout(t *testing.T) {
 		t.Errorf("%d opened, %d closed", layout.opened, layout.closed)
 	}
 }
+
+// fetchingLayout loads files and lays nothing out.
+type fetchingLayout struct {
+	countingLayout
+	urls   []string
+	origin string
+}
+
+func (l *fetchingLayout) Arrange(ctx context.Context, doc damnbrowser.LayoutDocument) (damnbrowser.Arrangement, error) {
+	l.origin = doc.Origin
+	for _, url := range l.urls {
+		if _, _, err := doc.Fetch(ctx, url); err != nil {
+			return nil, err
+		}
+	}
+	return l, nil
+}
+
+// Scripts can read what a style sheet does, so files of other origins must not
+// depend on who is logged in there.
+func TestLayoutCookies(t *testing.T) {
+	cookies := map[string]string{}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookies[r.Host+r.URL.Path] = r.Header.Get("Cookie")
+		w.Header().Set("Set-Cookie", "sid=1")
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte("<p></p>"))
+	})
+	own, other := httptest.NewServer(handler), httptest.NewServer(handler)
+	defer own.Close()
+	defer other.Close()
+	// Cookies do not tell ports apart, but origins do.
+	layout := &fetchingLayout{urls: []string{own.URL + "/a.css", other.URL + "/a.css"}}
+	p, err := (&damnbrowser.Browser{AllowPrivateNetwork: true, Layout: layout}).Open(t.Context(), own.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, err := p.Eval("document.body.offsetWidth"); err != nil {
+		t.Fatal(err)
+	}
+	if layout.origin != own.URL {
+		t.Errorf("the origin is %q, want %q", layout.origin, own.URL)
+	}
+	host := func(url string) string { return strings.TrimPrefix(url, "http://") }
+	if got := cookies[host(own.URL)+"/a.css"]; got != "sid=1" {
+		t.Errorf("the own server got the cookies %q", got)
+	}
+	if got, asked := cookies[host(other.URL)+"/a.css"]; !asked || got != "" {
+		t.Errorf("the other server was asked: %v, with the cookies %q", asked, got)
+	}
+}

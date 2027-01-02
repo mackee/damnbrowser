@@ -27,7 +27,12 @@ type LayoutDocument struct {
 	HTML string
 	// BaseURL is what relative URLs are resolved against.
 	BaseURL string
-	// Fetch does what Page.Fetch does.
+	// Origin is the origin of the document, or "null" if it has one of its own.
+	// Files that a Layout keeps are only for documents of the same origin, as they
+	// can depend on its cookies.
+	Origin string
+	// Fetch does what Page.Fetch does, but sends cookies only to the origin of the
+	// document, because scripts can learn from the layout what the files contain.
 	Fetch func(ctx context.Context, url string) (body []byte, contentType string, err error)
 }
 
@@ -60,7 +65,8 @@ type Box struct {
 // arrange replaces the layout of the document.
 func (d *document) arrange(html, base string) error {
 	d.dropArrangement()
-	a, err := d.page.layout.Arrange(d.ctx, LayoutDocument{HTML: html, BaseURL: base, Fetch: d.fetch})
+	fetch := func(ctx context.Context, url string) ([]byte, string, error) { return d.fetch(ctx, measuring, url) }
+	a, err := d.page.layout.Arrange(d.ctx, LayoutDocument{HTML: html, BaseURL: base, Origin: d.origin(), Fetch: fetch})
 	if err != nil {
 		return fmt.Errorf("layout: %w", err)
 	}
