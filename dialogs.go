@@ -3,6 +3,7 @@ package damnbrowser
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/goccy/go-spidermonkey"
 )
@@ -66,7 +67,15 @@ func (d *document) ask(q Dialog) Answer {
 
 // dialogCall does what Host.dialog in js/src/page.ts describes.
 func (d *document) dialogCall(args []spidermonkey.Value) (spidermonkey.Value, error) {
-	a := d.ask(Dialog{Kind: DialogKind(args[0].String()), Message: args[1].String(), Default: args[2].String()})
+	if len(args) != 3 {
+		return nil, errors.New("dialog: wrong number of arguments")
+	}
+	q := Dialog{Kind: DialogKind(args[0].String()), Message: args[1].String(), Default: args[2].String()}
+	// Only mayLeave asks BeforeUnload, which iframes from other origins may do too.
+	if q.Kind != Alert && q.Kind != Confirm && q.Kind != Prompt {
+		return nil, fmt.Errorf("dialog: unknown kind %q", q.Kind)
+	}
+	a := d.ask(q)
 	if !a.Accept {
 		return spidermonkey.ValueOf("null"), nil
 	}

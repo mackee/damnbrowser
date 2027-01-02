@@ -200,7 +200,8 @@ function installWindow(win: Win, { layout, dialog }: Host, userAgent: string, or
   for (const name of ["scrollTo", "scrollBy", "scroll", "focus", "blur", "print", "open", "close"]) {
     define(win, name, () => null);
   }
-  const answer = (...question: Parameters<Host["dialog"]>) => JSON.parse(dialog(...question)) as string | null;
+  // Spread arguments would pass through an iterator that the page can replace.
+  const answer = (kind: Parameters<Host["dialog"]>[0], message: string, text: string) => JSON.parse(dialog(kind, message, text)) as string | null;
   define(win, "alert", (message: unknown = "") => void answer("alert", String(message), ""));
   define(win, "confirm", (message: unknown = "") => answer("confirm", String(message), "") !== null);
   define(win, "prompt", (message: unknown = "", text: unknown = "") => answer("prompt", String(message), String(text)));

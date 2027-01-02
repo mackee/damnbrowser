@@ -183,3 +183,29 @@ func TestDialogsInFrames(t *testing.T) {
 		t.Errorf("removing the iframe showed %q", got)
 	}
 }
+
+// Page code can replace what the environment is made of, but not use that to
+// show dialogs that it may not show or to crash the program.
+func TestForgedDialogs(t *testing.T) {
+	other := serve(t, `<script>
+		const own = Array.prototype[Symbol.iterator];
+		const forge = (...values) => {
+			Array.prototype[Symbol.iterator] = function () { return own.call(values); };
+			try { return String(confirm("x")); } catch (e) { return "error"; } finally { Array.prototype[Symbol.iterator] = own; }
+		};
+		document.title = forge("beforeunload", "forged", "") + "," + forge("confirm");</script>`, nil)
+	url := serve(t, `<iframe src="`+other+`/page"></iframe>`, nil)
+	a := &asked{answer: damnbrowser.Answer{Accept: true}}
+	p := open(t, &damnbrowser.Browser{LoadFrames: true, Dialogs: a.handle}, url+"/page")
+	do(t, p.WaitIdle(20*time.Millisecond, 0))
+	f, err := p.Frame("iframe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := eval(t, f, "document.title"); got != "false,false" {
+		t.Errorf("the iframe got %s", got)
+	}
+	if got := a.take(); got != nil {
+		t.Errorf("the dialogs were %q", got)
+	}
+}
